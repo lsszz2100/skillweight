@@ -8,6 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
 [![Tests: 73](https://img.shields.io/badge/tests-73%20passing-15803D)](tests/test_skillweight.py)
+[![CI](https://github.com/lsszz2100/skillweight/actions/workflows/ci.yml/badge.svg)](https://github.com/lsszz2100/skillweight/actions/workflows/ci.yml)
 
 [English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
 
@@ -161,6 +162,7 @@ python3 skillweight.py examples/skills
 python3 skillweight.py examples/skills --strict; echo "exit=$?"   # 1: the examples show an overlap warning
 ```
 
-Built with no runtime dependencies so it installs anywhere Python does.
+Built with no runtime dependencies so it installs anywhere Python does. CI runs the 73 tests on
+Python 3.9–3.13 and the example report on every push.
 
 [License](LICENSE) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
