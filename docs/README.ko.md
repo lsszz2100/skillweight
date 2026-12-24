@@ -1,0 +1,162 @@
+<div align="center">
+
+# skillweight
+
+**에이전트 스킬은 한 글자도 입력하기 전에 얼마나 많은 컨텍스트를 쓰고 있을까요? 무게를 재 보세요.**
+
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
+[![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
+[![Tests: 73](https://img.shields.io/badge/tests-73%20passing-15803D)](tests/test_skillweight.py)
+
+[English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
+
+</div>
+
+에이전트 스킬은 단계적으로 로드됩니다. 시작할 때 에이전트는 각 스킬의 `name`과 `description`만 읽고,
+스킬이 활성화될 때 `SKILL.md` 본문 전체를 읽으며, 참조 파일은 필요할 때만 읽습니다.
+그 첫 단계는 **설치된 모든 스킬을 위해, 모든 세션마다** 비용이 나갑니다.
+스킬을 40개 설치하면 질문을 던지기도 전에 그 설명들이 이미 컨텍스트 창을 차지하고 있고,
+설명이 비슷한 두 스킬은 트리거 순간에 서로 경쟁합니다.
+
+`skillweight`는 폴더를 훑어 모든 `SKILL.md`를 찾고, 프런트매터를
+[Agent Skills 규격](https://agentskills.io)에 맞는지 검사하고, 단계별 컨텍스트 비용을 추정하며,
+겹치는 설명을 표시합니다. 의존성 없는 Python 파일 하나입니다.
+
+## 빠른 시작
+
+```sh
+pipx install git+https://github.com/lsszz2100/skillweight
+skillweight ~/.claude/skills
+```
+
+설치 없이 번들 예제로 바로 실행:
+
+```sh
+python3 skillweight.py examples/skills
+```
+
+```text
+skillweight 0.1.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
+
+  #  Skill             Status  Meta  Body  Lines
+  -  ----------------  ------  ----  ----  -----
+  1  changelog-writer  WARN    41    137   12
+  2  release-notes     WARN    42    131   11
+  3  weekly-report     PASS    41    145   12
+
+Findings
+  changelog-writer  WARNING W052  description overlaps release-notes by 67% — competing triggers
+  release-notes     WARNING W052  description overlaps changelog-writer by 67% — competing triggers
+
+1 pass · 2 warn · 0 error · body (on activation) ≈ 413 tokens across 3 skills
+```
+
+CI용 기계 판독 결과:
+
+```sh
+skillweight skills --json > skillweight.json
+skillweight skills --strict        # 경고도 실패로 처리
+skillweight skills --budget 2000   # 시작 메타데이터 예산 직접 지정
+```
+
+## 검사 항목
+
+### 규격 준수 (오류, 종료 코드 1)
+
+| 코드 | 규칙 |
+| --- | --- |
+| `E001` / `E002` | `SKILL.md`는 `---` 프런트매터로 시작해 `---`로 닫아야 함 |
+| `E003` | 프런트매터 문법 오류 (`key: value`가 아닌 줄, 들여쓰기 오류) |
+| `E010` | `name` 필수 |
+| `E011` | `name` 최대 64자 |
+| `E012` | `name`은 소문자·숫자·하이픈만 사용 |
+| `E013` / `E014` | `name`은 `-`로 시작·끝나지 않고 `--`를 포함하지 않음 |
+| `E015` | `name`이 디렉터리 이름과 일치 |
+| `E020` / `E021` | `description` 필수, 최대 1024자 |
+| `E022` | `compatibility` 최대 500자 |
+| `E023` | `metadata`는 문자열 키→문자열 값 맵 |
+| `E024` | `allowed-tools`는 공백으로 구분한 문자열 |
+| `E025` | `name`·`description`은 문자열 |
+
+### 무게와 품질 (경고)
+
+| 코드 | 규칙 |
+| --- | --- |
+| `W030` | 설명이 40자 미만 — 트리거되기에 너무 모호함 |
+| `W031` | 설명에 사용 시점 단서("Use when the user …")가 없음 |
+| `W040` | 본문이 500줄 초과 — 세부 내용은 `references/`로 옮기기 |
+| `W041` | 본문이 약 5,000토큰 초과 — 세부 내용은 `references/`로 옮기기 |
+| `W042` | 본문이 비어 있음 |
+| `W050` | `scripts/`·`references/`·`assets/` 아래 경로가 존재하지 않음 |
+| `W051` | 참조가 한 단계보다 깊음 (예: `references/sub/file.md`) |
+| `W052` | 두 스킬의 설명이 `--overlap`(기본 0.45, 단어 집합 Jaccard) 이상 겹침 |
+| `W053` | 서로 다른 폴더에 같은 스킬 이름 |
+| `W054` | 알 수 없는 프런트매터 필드 |
+| `W060` | 시작 메타데이터 합계가 `--budget` 초과 |
+
+설명 겹침이 중요한 이유는 모델이 설명만 보고 스킬을 고르기 때문입니다. 단어를 대부분 공유하는
+두 설명은 같은 요청에서 서로 경쟁합니다. 각자의 "사용 시점" 문장을 날카롭게 하거나 하나로
+합치면 됩니다. 이 검사는 단어 집합(영문 단어, 공백으로 나뉜 CJK 덩어리)을 비교하는 참고 지표이지
+판정은 아닙니다.
+
+## 옵션
+
+| 플래그 | 기본값 | 의미 |
+| --- | --- | --- |
+| `PATH ...` | `.` | 훑을 디렉터리 또는 `SKILL.md` 파일 (`node_modules`, `.venv`, `.git`, `dist`, `build` 제외) |
+| `--budget N` | `4000` | 시작 메타데이터 토큰 예산, `0`이면 끔 |
+| `--context-window N` | `200000` | 비율 표시에 쓸 컨텍스트 창 크기, `0`이면 숨김 |
+| `--overlap FLOAT` | `0.45` | 유사도 임계값 0–1, `0`이면 겹침 검사 끔 |
+| `--strict` | 끔 | 경고도 종료 코드 1로 처리 |
+| `--json` | 끔 | 표 대신 JSON 보고서 출력 |
+| `--color auto\|always\|never` | `auto` | ANSI 색상 (`NO_COLOR` 존중) |
+| `--version` | | 버전 출력 |
+
+**종료 코드:** `0` 오류 없음(`--strict`가 아니면 경고 허용), `1` 오류가 하나 이상이거나 `SKILL.md`를
+찾지 못함, `2` 경로나 옵션을 사용할 수 없음.
+
+## 수치 추정 방식
+
+- **시작 메타데이터** = 찾은 모든 스킬의 `estimate_tokens(name + description)` 합. 규격은 스킬당 약
+  100토큰을 언급하지만, 이 도구는 가정 대신 실제 설명을 측정합니다.
+- **본문** = 프런트매터 뒤의 마크다운, 비어 있지 않은 줄 수로 셈.
+- **토큰 추정**: 라틴 문자 4자 ≈ 1토큰, CJK 1자 ≈ 1토큰, 기타 비ASCII ≈ 0.5. 파일을 비교하고
+  이상치를 잡기 위한 휴리스틱이며, 실제 모델 토크나이저와는 ±20% 정도 차이가 날 수 있습니다.
+
+YAML 프런트매터 파서는 SKILL.md가 쓰는 부분 집합만 처리합니다. 최상위 `key: value`, 따옴표 문자열,
+주석, `|`·`>` 블록 스칼라, `metadata` 맵, 단순 목록입니다. 아무것도 실행하지 않고 YAML 라이브러리도
+불러오지 않습니다.
+
+## 이 도구가 아닌 것
+
+- **토크나이저가 아닙니다.** 모델을 호출하지 않으며 어떤 데이터도 밖으로 나가지 않습니다.
+- **보안 스캐너가 아닙니다.** 스킬 설치의 안전성을 판단하지 않고, 형식과 예산만 봅니다.
+- **겹침은 참고 지표입니다.** 다른 단어로 바꿔 쓴 설명도 경쟁할 수 있고, 문맥이 다른 같은 표현은
+  해가 없을 수 있습니다. 쌍 목록을 직접 읽어 보세요.
+- **참조 검사는 보수적입니다.** `scripts/`·`references/`·`assets/` 아래 경로만 누락을 표시하고,
+  파일 이름만 있는 경로는 입력·출력물로 가정합니다.
+
+## 저장소 구조
+
+```text
+skillweight.py                     도구 본체, 표준 라이브러리만 사용
+examples/skills/
+  changelog-writer/SKILL.md        유효한 스킬 + scripts/collect_commits.py
+  release-notes/SKILL.md           일부러 changelog-writer와 겹치는 스킬 + references/style-guide.md
+  weekly-report/SKILL.md           유효한 스킬 + scripts/summarize.py + references/metrics.md
+tests/test_skillweight.py          단위·종단 테스트 73개
+docs/                              한국어 / 일본어 / 중국어 README
+```
+
+## 개발
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 skillweight.py examples/skills
+python3 skillweight.py examples/skills --strict; echo "exit=$?"   # 1: 예제의 겹침 경고 때문
+```
+
+런타임 의존성이 없어 Python이 설치된 곳이면 어디든 동작합니다.
+
+[라이선스](LICENSE) · [변경 이력](CHANGELOG.md) · [보안](SECURITY.md)

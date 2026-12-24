@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skillweight"
+version = "0.1.0"
+description = "Weigh the context cost of your Agent Skills: spec check, startup token estimate, description overlap."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["agent-skills", "claude-code", "skill", "context", "tokens", "cli", "linter"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Environment :: Console",
+  "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Homepage = "https://github.com/lsszz2100/skillweight"
+
+[project.scripts]
+skillweight = "skillweight:main"
+
+[tool.setuptools]
+py-modules = ["skillweight"]
