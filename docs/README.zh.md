@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 73](https://img.shields.io/badge/tests-73%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 96](https://img.shields.io/badge/tests-96%20passing-15803D)](tests/test_skillweight.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -35,7 +35,7 @@ python3 skillweight.py examples/skills
 ```
 
 ```text
-skillweight 0.1.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
+skillweight 0.2.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
 
   #  Skill             Status  Meta  Body  Lines
   -  ----------------  ------  ----  ----  -----
@@ -56,7 +56,24 @@ Findings
 skillweight skills --json > skillweight.json
 skillweight skills --strict        # 警告也视为失败
 skillweight skills --budget 2000   # 自定义启动元数据预算
+skillweight skills --save-baseline skillweight-baseline.json   # 记录当前状态
+skillweight skills --baseline skillweight-baseline.json --max-growth 50   # 增长超过 50 个 token 即失败
 ```
+
+## 在 CI 中追踪上下文增长
+
+每个技能的描述在每次会话中都要付费，成本会随着技能增加一点点爬升。保存快照并提交，让 CI 的每次变更都与它比较：
+
+```sh
+skillweight ~/.claude/skills --save-baseline skillweight-baseline.json   # 记录当前状态
+skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 25
+```
+
+比较结果会在文本报告末尾追加 `Baseline` 区块，并在 `--json` 中加入 `baseline` 对象：启动元数据、正文 token、技能数量、错误与警告的前后值，新增或删除的技能，各技能权重变化，以及新增或已解决的发现。`--max-growth N` 把增长变成关卡：启动元数据增长超过 N 个 token 时退出码为 1（`0` 表示任何增长都失败）；不指定 `--max-growth` 时只报告增长、不会失败。
+
+`--baseline` 与 `--save-baseline` 可以指向同一个文件：先用旧快照比较，再用新快照覆盖——常见的 "接受新基线" 流程。
+
+基线是带有 `"tool": "skillweight"` 和 `"baseline_format": 1` 的普通 JSON。文件不存在、读不出或不是 skillweight 基线时，不做部分比较并以退出码 `2` 结束。
 
 ## 检查内容
 
@@ -107,11 +124,14 @@ CJK 片段），只是提示，不是结论。
 | `--overlap FLOAT` | `0.45` | 相似度阈值 0–1，`0` 表示关闭重叠检查 |
 | `--strict` | 关闭 | 警告也会使退出码为 1 |
 | `--json` | 关闭 | 输出 JSON 报告而不是表格 |
+| `--baseline FILE` | 关闭 | 与保存的快照比较，并追加 `Baseline` 区块 |
+| `--save-baseline FILE` | 关闭 | 保存本次扫描的快照（与 `--baseline` 同用时先比较再覆盖） |
+| `--max-growth N` | 关闭 | 配合 `--baseline`：启动元数据增长超过 N 个 token 时退出码 1（`0` 表示任何增长都失败） |
 | `--color auto\|always\|never` | `auto` | ANSI 颜色（也遵循 `NO_COLOR`） |
 | `--version` | | 输出版本 |
 
-**退出码：** `0` 没有错误（除非 `--strict`，警告可通过），`1` 至少有一个错误或未找到 `SKILL.md`，
-`2` 路径或选项无法使用。
+**退出码：** `0` 没有错误（除非 `--strict`，警告可通过），`1` 至少有一个错误、未找到 `SKILL.md` 或触发 `--max-growth` 回归，
+`2` 路径、选项或基线文件无法使用。
 
 ## 数字如何估算
 
@@ -140,7 +160,7 @@ examples/skills/
   changelog-writer/SKILL.md        有效的 skill + scripts/collect_commits.py
   release-notes/SKILL.md           故意与 changelog-writer 重叠的 skill + references/style-guide.md
   weekly-report/SKILL.md           有效的 skill + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          73 个单元与端到端测试
+tests/test_skillweight.py          96 个单元与端到端测试
 docs/                              韩语 / 日语 / 中文 README
 ```
 

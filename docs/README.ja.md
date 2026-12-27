@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 73](https://img.shields.io/badge/tests-73%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 96](https://img.shields.io/badge/tests-96%20passing-15803D)](tests/test_skillweight.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -37,7 +37,7 @@ python3 skillweight.py examples/skills
 ```
 
 ```text
-skillweight 0.1.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
+skillweight 0.2.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
 
   #  Skill             Status  Meta  Body  Lines
   -  ----------------  ------  ----  ----  -----
@@ -58,7 +58,24 @@ CI 用の機械可読レポート:
 skillweight skills --json > skillweight.json
 skillweight skills --strict        # 警告も失敗として扱う
 skillweight skills --budget 2000   # 起動メタデータの予算を指定
+skillweight skills --save-baseline skillweight-baseline.json   # 現在の状態を記録
+skillweight skills --baseline skillweight-baseline.json --max-growth 50   # 50 トークン超の増加で失敗
 ```
+
+## CI でコンテキスト増加を追跡する
+
+スキルの説明は、スキルが一つ増えるたびに毎セッションのコストになります。現在の状態をスナップショットに保存し、CI で変更ごとに比較しましょう。
+
+```sh
+skillweight ~/.claude/skills --save-baseline skillweight-baseline.json   # 現在の状態を記録
+skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 25
+```
+
+比較結果はテキストレポートの末尾に `Baseline` ブロックとして、`--json` には `baseline` オブジェクトとして追加されます。開始メタデータ・本文トークン・スキル数・エラー・警告の前後、追加・削除されたスキル、スキルごとの重さの変化、新しく発生・解消した指摘を表示します。`--max-growth N` は増加をゲートにします。開始メタデータが N トークンを超えて増えると終了コード 1 になり（`0` は少しでも増えたら失敗）、`--max-growth` がなければ増加は報告のみで失敗にはなりません。
+
+`--baseline` と `--save-baseline` に同じファイルを渡すこともできます。古いスナップショットと比較してから新しいスナップショットで上書きする、"新しい基準を受け入れる" 操作です。
+
+ベースラインは `"tool": "skillweight"` と `"baseline_format": 1` を持つ普通の JSON です。ファイルがない・読めない・skillweight のベースラインでない場合は、部分的な比較をせず終了コード `2` で終わります。
 
 ## 検証内容
 
@@ -110,11 +127,14 @@ skillweight skills --budget 2000   # 起動メタデータの予算を指定
 | `--overlap FLOAT` | `0.45` | 類似度のしきい値 0–1、`0` で重なりチェックを無効化 |
 | `--strict` | オフ | 警告も終了コード 1 にする |
 | `--json` | オフ | 表の代わりに JSON レポートを出力 |
+| `--baseline FILE` | オフ | 保存したスナップショットと比較し、`Baseline` ブロックを追加 |
+| `--save-baseline FILE` | オフ | この走査のスナップショットを保存（`--baseline` と併用時は比較後に上書き） |
+| `--max-growth N` | オフ | `--baseline` と併用: 起動メタデータが N トークン超増えたら終了コード 1 (`0` は少しでも増えたら失敗) |
 | `--color auto\|always\|never` | `auto` | ANSI カラー (`NO_COLOR` に従う) |
 | `--version` | | バージョンを表示 |
 
 **終了コード:** `0` エラーなし (`--strict` でなければ警告は許容)、`1` エラーが 1 つ以上か `SKILL.md` が
-見つからない、`2` パスまたはオプションを使えない。
+見つからないか `--max-growth` の回帰がある、`2` パス・オプション・ベースラインファイルを使えない。
 
 ## 数値の見積もり方
 
@@ -146,7 +166,7 @@ examples/skills/
   changelog-writer/SKILL.md        有効なスキル + scripts/collect_commits.py
   release-notes/SKILL.md           changelog-writer と意図的に重なるスキル + references/style-guide.md
   weekly-report/SKILL.md           有効なスキル + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          ユニット・E2E テスト 73 件
+tests/test_skillweight.py          ユニット・E2E テスト 96 件
 docs/                              韓国語 / 日本語 / 中国語 README
 ```
 

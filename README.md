@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 73](https://img.shields.io/badge/tests-73%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 96](https://img.shields.io/badge/tests-96%20passing-15803D)](tests/test_skillweight.py)
 [![CI](https://github.com/lsszz2100/skillweight/actions/workflows/ci.yml/badge.svg)](https://github.com/lsszz2100/skillweight/actions/workflows/ci.yml)
 
 [English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
@@ -39,7 +39,7 @@ python3 skillweight.py examples/skills
 ```
 
 ```text
-skillweight 0.1.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
+skillweight 0.2.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
 
   #  Skill             Status  Meta  Body  Lines
   -  ----------------  ------  ----  ----  -----
@@ -60,7 +60,35 @@ Machine-readable report for CI:
 skillweight skills --json > skillweight.json
 skillweight skills --strict        # warnings also fail the run
 skillweight skills --budget 2000   # own startup metadata budget
+skillweight skills --save-baseline skillweight-baseline.json   # record the current state
+skillweight skills --baseline skillweight-baseline.json --max-growth 50   # fail on growth over 50 tokens
 ```
+
+## Tracking context growth in CI
+
+Every new skill's description is paid for on every session, so the cost creeps up one
+skill at a time. Save a snapshot, commit it, and let CI compare each change against it:
+
+```sh
+skillweight ~/.claude/skills --save-baseline skillweight-baseline.json   # record the current state
+
+# later — in CI or before a merge
+skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 25
+```
+
+The comparison adds a `Baseline` block to the text report (and a `baseline` object to
+`--json`): token totals before → after, skills added or removed, per-skill changes, new and
+resolved findings. `--max-growth N` turns growth into a gate: the run exits `1` when startup
+metadata grew by more than `N` tokens (`0` means any growth fails). Without `--max-growth`,
+growth is reported but never fails the run.
+
+`--baseline` and `--save-baseline` may point at the same file: the comparison uses the old
+snapshot first, then the file is overwritten with the new one — the usual "accept the new
+baseline" move.
+
+A baseline is plain JSON carrying `"tool": "skillweight"` and `"baseline_format": 1`. A
+file that is missing, unreadable, or not a skillweight baseline exits `2` with a message
+and no partial comparison.
 
 ## What it checks
 
@@ -112,11 +140,15 @@ whitespace-delimited CJK runs) and is a hint, not a verdict.
 | `--overlap FLOAT` | `0.45` | Similarity threshold 0–1; `0` disables the overlap check |
 | `--strict` | off | Warnings also make the exit code 1 |
 | `--json` | off | Print a JSON report instead of the table |
+| `--baseline FILE` | off | Compare this scan with a saved snapshot; adds a `Baseline` block |
+| `--save-baseline FILE` | off | Write a snapshot of this scan (after comparing, if `--baseline` is also given) |
+| `--max-growth N` | off | With `--baseline`: exit 1 when startup metadata grows by more than N tokens (`0` = any growth) |
 | `--color auto\|always\|never` | `auto` | ANSI colour (also honours `NO_COLOR`) |
 | `--version` | | Print the version |
 
 **Exit codes:** `0` no errors (warnings allowed unless `--strict`), `1` at least one error or
-no `SKILL.md` found, `2` a path or option could not be used.
+no `SKILL.md` found or a `--max-growth` regression, `2` a path, option or baseline file
+could not be used.
 
 ## How the numbers are estimated
 
@@ -150,7 +182,7 @@ examples/skills/
   changelog-writer/SKILL.md        valid skill + scripts/collect_commits.py
   release-notes/SKILL.md           overlaps with changelog-writer on purpose + references/style-guide.md
   weekly-report/SKILL.md           valid skill + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          73 unit and end-to-end tests
+tests/test_skillweight.py          96 unit and end-to-end tests
 docs/                              README in ko / ja / zh
 ```
 
@@ -162,7 +194,7 @@ python3 skillweight.py examples/skills
 python3 skillweight.py examples/skills --strict; echo "exit=$?"   # 1: the examples show an overlap warning
 ```
 
-Built with no runtime dependencies so it installs anywhere Python does. CI runs the 73 tests on
+Built with no runtime dependencies so it installs anywhere Python does. CI runs the 96 tests on
 Python 3.9–3.13 and the example report on every push.
 
 [License](LICENSE) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)

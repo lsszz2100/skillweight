@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 73](https://img.shields.io/badge/tests-73%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 96](https://img.shields.io/badge/tests-96%20passing-15803D)](tests/test_skillweight.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -37,7 +37,7 @@ python3 skillweight.py examples/skills
 ```
 
 ```text
-skillweight 0.1.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
+skillweight 0.2.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
 
   #  Skill             Status  Meta  Body  Lines
   -  ----------------  ------  ----  ----  -----
@@ -58,7 +58,31 @@ CI용 기계 판독 결과:
 skillweight skills --json > skillweight.json
 skillweight skills --strict        # 경고도 실패로 처리
 skillweight skills --budget 2000   # 시작 메타데이터 예산 직접 지정
+skillweight skills --save-baseline skillweight-baseline.json   # 현재 상태 기록
+skillweight skills --baseline skillweight-baseline.json --max-growth 50   # 50토큰 넘게 늘면 실패
 ```
+
+## CI에서 컨텍스트 증가 추적하기
+
+스킬 설명은 새 스킬이 하나 늘 때마다 매 세션 비용으로 붙습니다. 지금 상태를 스냅샷으로 저장해 두고
+CI에서 매 변경을 그 스냅샷과 비교하세요.
+
+```sh
+skillweight ~/.claude/skills --save-baseline skillweight-baseline.json   # 현재 상태 기록
+skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 25
+```
+
+비교 결과는 텍스트 보고서 끝에 `Baseline` 블록으로, `--json`에는 `baseline` 객체로 붙습니다.
+시작 메타데이터·본문 토큰·스킬 수·오류·경고의 전후 값, 추가·삭제된 스킬, 스킬별 무게 변화,
+새로 생기거나 해소된 발견 사항을 보여 줍니다. `--max-growth N`은 증가를 게이트로 바꿉니다.
+시작 메타데이터가 N토큰 넘게 늘면 종료 코드 1이고(`0`이면 조금이라도 늘면 실패), `--max-growth`가
+없으면 증가는 보고만 하고 실패로 처리하지 않습니다.
+
+`--baseline`과 `--save-baseline`에 같은 파일을 줘도 됩니다. 먼저 예전 스냅샷과 비교한 뒤 새
+스냅샷으로 덮어쓰는, 흔히 쓰는 "새 기준선 받아들이기" 방식입니다.
+
+기준선 파일은 `"tool": "skillweight"`, `"baseline_format": 1`이 든 평범한 JSON입니다. 파일이 없거나
+읽을 수 없거나 skillweight 기준선이 아니면 부분 비교 없이 종료 코드 `2`로 끝납니다.
 
 ## 검사 항목
 
@@ -110,11 +134,14 @@ skillweight skills --budget 2000   # 시작 메타데이터 예산 직접 지정
 | `--overlap FLOAT` | `0.45` | 유사도 임계값 0–1, `0`이면 겹침 검사 끔 |
 | `--strict` | 끔 | 경고도 종료 코드 1로 처리 |
 | `--json` | 끔 | 표 대신 JSON 보고서 출력 |
+| `--baseline FILE` | 끔 | 저장한 스냅샷과 비교하고 `Baseline` 블록을 추가 |
+| `--save-baseline FILE` | 끔 | 이 스캔의 스냅샷 저장 (`--baseline`과 함께 쓰면 비교 뒤 덮어씀) |
+| `--max-growth N` | 끔 | `--baseline`과 함께: 시작 메타데이터가 N토큰 넘게 늘면 종료 코드 1 (`0`이면 조금이라도 늘면 실패) |
 | `--color auto\|always\|never` | `auto` | ANSI 색상 (`NO_COLOR` 존중) |
 | `--version` | | 버전 출력 |
 
 **종료 코드:** `0` 오류 없음(`--strict`가 아니면 경고 허용), `1` 오류가 하나 이상이거나 `SKILL.md`를
-찾지 못함, `2` 경로나 옵션을 사용할 수 없음.
+찾지 못했거나 `--max-growth` 회귀가 있는 경우, `2` 경로·옵션·기준선 파일을 사용할 수 없음.
 
 ## 수치 추정 방식
 
@@ -145,7 +172,7 @@ examples/skills/
   changelog-writer/SKILL.md        유효한 스킬 + scripts/collect_commits.py
   release-notes/SKILL.md           일부러 changelog-writer와 겹치는 스킬 + references/style-guide.md
   weekly-report/SKILL.md           유효한 스킬 + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          단위·종단 테스트 73개
+tests/test_skillweight.py          단위·종단 테스트 96개
 docs/                              한국어 / 일본어 / 중국어 README
 ```
 

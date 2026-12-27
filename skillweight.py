@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 # --- Specification limits (agentskills.io specification) ---------------------
 NAME_MAX = 64
@@ -935,8 +935,271 @@ def render_text(report: Report, color: bool = False) -> str:
     return "\n".join(out)
 
 
-def render_json(report: Report) -> str:
-    return json.dumps(report.to_dict(), ensure_ascii=False, indent=2)
+def render_json(
+    report: Report,
+    baseline: Optional[Dict[str, Any]] = None,
+    baseline_saved: Optional[str] = None,
+) -> str:
+    data = report.to_dict()
+    if baseline is not None:
+        data["baseline"] = baseline
+    if baseline_saved is not None:
+        data["baseline_saved"] = baseline_saved
+    return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# Baseline snapshots (--baseline / --save-baseline / --max-growth)
+# ---------------------------------------------------------------------------
+
+BASELINE_FORMAT = 1
+
+
+class BaselineError(ValueError):
+    """A baseline file is missing required fields or has an unknown format."""
+
+
+def baseline_snapshot(report: Report) -> Dict[str, Any]:
+    """Return a compact snapshot of a report that a later run can compare with."""
+
+    def finding_dicts(findings: Sequence[Finding]) -> List[Dict[str, str]]:
+        return [f.to_dict() for f in findings]
+
+    return {
+        "tool": "skillweight",
+        "baseline_format": BASELINE_FORMAT,
+        "tool_version": report.version,
+        "summary": {
+            "skill_count": len(report.skills),
+            "startup_metadata_tokens": report.startup_tokens,
+            "body_tokens": report.body_tokens,
+            "errors": report.errors,
+            "warnings": report.warnings,
+        },
+        "skills": [
+            {
+                "path": str(skill.path),
+                "name": skill.name,
+                "label": skill.label,
+                "meta_tokens": skill.meta_tokens,
+                "body_tokens": skill.body_tokens,
+                "body_lines": skill.body_lines,
+                "status": skill.status,
+                "findings": finding_dicts(skill.findings),
+            }
+            for skill in report.skills
+        ],
+        "global_findings": finding_dicts(report.global_findings),
+    }
+
+
+def parse_baseline(data: Any) -> Dict[str, Any]:
+    """Validate a decoded baseline snapshot and return it unchanged."""
+
+    if not isinstance(data, dict) or data.get("tool") != "skillweight":
+        raise BaselineError('not a skillweight baseline (missing "tool": "skillweight")')
+    if data.get("baseline_format") != BASELINE_FORMAT:
+        raise BaselineError(
+            "unsupported baseline_format %r (this build reads format %d)"
+            % (data.get("baseline_format"), BASELINE_FORMAT)
+        )
+    summary = data.get("summary")
+    if (
+        not isinstance(summary, dict)
+        or isinstance(summary.get("startup_metadata_tokens"), bool)
+        or not isinstance(summary.get("startup_metadata_tokens"), int)
+    ):
+        raise BaselineError("baseline summary.startup_metadata_tokens must be an integer")
+    skills = data.get("skills")
+    if not isinstance(skills, list):
+        raise BaselineError("baseline skills must be a list")
+    for item in skills:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise BaselineError("every baseline skill needs a string path")
+        if isinstance(item.get("meta_tokens"), bool) or not isinstance(item.get("meta_tokens"), int):
+            raise BaselineError("baseline skill %s needs integer meta_tokens" % item.get("path"))
+        if isinstance(item.get("body_tokens"), bool) or not isinstance(item.get("body_tokens"), int):
+            raise BaselineError("baseline skill %s needs integer body_tokens" % item.get("path"))
+    if "global_findings" in data and not isinstance(data.get("global_findings"), list):
+        raise BaselineError("baseline global_findings must be a list")
+    return data
+
+
+def _finding_tuples(entries: Any) -> List[Tuple[str, str, str]]:
+    tuples: List[Tuple[str, str, str]] = []
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        tuples.append(
+            (str(entry.get("code", "")), str(entry.get("severity", "")), str(entry.get("message", "")))
+        )
+    return tuples
+
+
+def compare_baseline(
+    report: Report,
+    baseline: Mapping[str, Any],
+    max_growth: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Compare a fresh report with a saved snapshot.
+
+    ``regression`` is true when ``max_growth`` is set and the startup metadata
+    total grew by more than that many tokens.
+    """
+
+    before = baseline["summary"]
+    after = {
+        "skill_count": len(report.skills),
+        "startup_metadata_tokens": report.startup_tokens,
+        "body_tokens": report.body_tokens,
+        "errors": report.errors,
+        "warnings": report.warnings,
+    }
+    summary: Dict[str, Dict[str, int]] = {}
+    for key in ("skill_count", "startup_metadata_tokens", "body_tokens", "errors", "warnings"):
+        old = int(before.get(key) or 0)
+        summary[key] = {"before": old, "after": after[key], "delta": after[key] - old}
+
+    before_skills: Dict[str, Dict[str, Any]] = {}
+    for item in baseline.get("skills") or []:
+        before_skills[item["path"]] = item
+    after_skills = {str(skill.path): skill for skill in report.skills}
+
+    added = [after_skills[path].label for path in after_skills if path not in before_skills]
+    removed = [
+        str(before_skills[path].get("label") or before_skills[path].get("name") or path)
+        for path in before_skills
+        if path not in after_skills
+    ]
+
+    changed: List[Dict[str, Any]] = []
+    for path, skill in after_skills.items():
+        old = before_skills.get(path)
+        if old is None:
+            continue
+        meta_before = int(old.get("meta_tokens") or 0)
+        body_before = int(old.get("body_tokens") or 0)
+        if meta_before != skill.meta_tokens or body_before != skill.body_tokens:
+            changed.append(
+                {
+                    "path": path,
+                    "label": skill.label,
+                    "meta_before": meta_before,
+                    "meta_after": skill.meta_tokens,
+                    "meta_delta": skill.meta_tokens - meta_before,
+                    "body_before": body_before,
+                    "body_after": skill.body_tokens,
+                    "body_delta": skill.body_tokens - body_before,
+                }
+            )
+
+    before_keys: List[Tuple[str, str, str, str]] = []
+    for path, item in before_skills.items():
+        label = str(item.get("label") or item.get("name") or path)
+        before_keys.extend((label,) + entry for entry in _finding_tuples(item.get("findings")))
+    before_keys.extend(("all skills",) + entry for entry in _finding_tuples(baseline.get("global_findings")))
+
+    after_keys: List[Tuple[str, str, str, str]] = []
+    for skill in report.skills:
+        after_keys.extend(
+            (skill.label,) + entry for entry in _finding_tuples([f.to_dict() for f in skill.findings])
+        )
+    after_keys.extend(
+        ("all skills",) + entry for entry in _finding_tuples([f.to_dict() for f in report.global_findings])
+    )
+
+    def as_dicts(items: Sequence[Tuple[str, str, str, str]]) -> List[Dict[str, str]]:
+        return [
+            {"skill": scope, "code": code, "severity": severity, "message": message}
+            for scope, code, severity, message in items
+        ]
+
+    before_set, after_set = set(before_keys), set(after_keys)
+    new_findings = as_dicts([item for item in after_keys if item not in before_set])
+    resolved_findings = as_dicts([item for item in before_keys if item not in after_set])
+
+    growth = summary["startup_metadata_tokens"]["delta"]
+    return {
+        "summary": summary,
+        "added": added,
+        "removed": removed,
+        "changed": changed,
+        "new_findings": new_findings,
+        "resolved_findings": resolved_findings,
+        "max_growth": max_growth,
+        "growth": growth,
+        "regression": max_growth is not None and growth > max_growth,
+    }
+
+
+def _signed(value: int) -> str:
+    return "%+d" % value if value else "0"
+
+
+def render_baseline(comparison: Mapping[str, Any], source: str) -> str:
+    """Render the comparison block appended to the text report."""
+
+    summary = comparison["summary"]
+    out: List[str] = ["Baseline · %s" % source]
+    rows = [
+        ("startup metadata", "startup_metadata_tokens"),
+        ("body tokens", "body_tokens"),
+        ("skills", "skill_count"),
+        ("errors", "errors"),
+        ("warnings", "warnings"),
+    ]
+    width = max(len(label) for label, _ in rows)
+    for label, key in rows:
+        entry = summary[key]
+        out.append(
+            "  %s  %d → %d (%s)"
+            % (label.ljust(width), entry["before"], entry["after"], _signed(entry["delta"]))
+        )
+    if comparison["added"]:
+        out.append("  added skills: %s" % ", ".join(comparison["added"]))
+    if comparison["removed"]:
+        out.append("  removed skills: %s" % ", ".join(comparison["removed"]))
+    if comparison["changed"]:
+        out.append("  changed skills")
+        for entry in comparison["changed"]:
+            out.append(
+                "    %s  meta %d → %d (%s) · body %d → %d (%s)"
+                % (
+                    entry["label"],
+                    entry["meta_before"],
+                    entry["meta_after"],
+                    _signed(entry["meta_delta"]),
+                    entry["body_before"],
+                    entry["body_after"],
+                    _signed(entry["body_delta"]),
+                )
+            )
+    if comparison["new_findings"]:
+        out.append("  new findings")
+        for finding in comparison["new_findings"]:
+            out.append(
+                "    %s  %s %s  %s"
+                % (finding["skill"], finding["severity"].upper(), finding["code"], finding["message"])
+            )
+    if comparison["resolved_findings"]:
+        out.append("  resolved findings")
+        for finding in comparison["resolved_findings"]:
+            out.append(
+                "    %s  %s %s  %s"
+                % (finding["skill"], finding["severity"].upper(), finding["code"], finding["message"])
+            )
+    if comparison["max_growth"] is not None:
+        if comparison["regression"]:
+            out.append(
+                "  REGRESSION — startup metadata grew by %d tokens (limit --max-growth %d)"
+                % (comparison["growth"], comparison["max_growth"])
+            )
+        else:
+            out.append(
+                "  OK — startup metadata change %s is within --max-growth %d"
+                % (_signed(comparison["growth"]), comparison["max_growth"])
+            )
+    return "\n".join(out)
 
 
 # ---------------------------------------------------------------------------
@@ -956,9 +1219,11 @@ def build_parser() -> argparse.ArgumentParser:
             "  skillweight .\n"
             "  skillweight ~/.claude/skills --budget 2000\n"
             "  skillweight skills --json > skillweight.json\n"
+            "  skillweight skills --save-baseline baseline.json\n"
+            "  skillweight skills --baseline baseline.json --max-growth 25\n"
             "\n"
-            "Exit codes: 0 clean (warnings allowed), 1 errors (or warnings with --strict), "
-            "2 usage error."
+            "Exit codes: 0 clean (warnings allowed), 1 errors, --strict warnings or a "
+            "--max-growth regression, 2 usage error."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -985,6 +1250,24 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--strict", action="store_true", help="treat warnings as errors for the exit code")
     parser.add_argument("--json", action="store_true", help="print a machine-readable JSON report")
     parser.add_argument(
+        "--baseline",
+        metavar="FILE",
+        help="compare this scan with a saved baseline snapshot (JSON)",
+    )
+    parser.add_argument(
+        "--save-baseline",
+        metavar="FILE",
+        dest="save_baseline",
+        help="write a baseline snapshot of this scan (after comparing, if --baseline is also given)",
+    )
+    parser.add_argument(
+        "--max-growth",
+        type=int,
+        default=None,
+        metavar="N",
+        help="with --baseline: exit 1 when startup metadata grows by more than N tokens (0 = any growth)",
+    )
+    parser.add_argument(
         "--color",
         choices=("auto", "always", "never"),
         default="auto",
@@ -1003,6 +1286,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.error("--context-window must be 0 or greater")
     if not (0.0 <= args.overlap <= 1.0):
         parser.error("--overlap must be between 0 and 1")
+    if args.max_growth is not None:
+        if not args.baseline:
+            parser.error("--max-growth requires --baseline FILE")
+        if args.max_growth < 0:
+            parser.error("--max-growth must be 0 or greater")
 
     report, problems = build_report(
         args.paths,
@@ -1022,14 +1310,40 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("skillweight: no SKILL.md found under %s" % ", ".join(args.paths), file=sys.stderr)
         return EXIT_FINDINGS
 
+    comparison = None
+    if args.baseline:
+        try:
+            with open(args.baseline, "r", encoding="utf-8") as handle:
+                loaded = parse_baseline(json.load(handle))
+        except (OSError, ValueError) as exc:
+            print("skillweight: cannot read baseline %s: %s" % (args.baseline, exc), file=sys.stderr)
+            return EXIT_USAGE
+        comparison = compare_baseline(report, loaded, max_growth=args.max_growth)
+
+    if args.save_baseline:
+        try:
+            with open(args.save_baseline, "w", encoding="utf-8") as handle:
+                json.dump(baseline_snapshot(report), handle, ensure_ascii=False, indent=2)
+                handle.write("\n")
+        except OSError as exc:
+            print("skillweight: cannot write baseline %s: %s" % (args.save_baseline, exc), file=sys.stderr)
+            return EXIT_USAGE
+
     if args.json:
-        print(render_json(report))
+        print(render_json(report, baseline=comparison, baseline_saved=args.save_baseline))
     else:
-        print(render_text(report, color=_use_color(args.color)))
+        text = render_text(report, color=_use_color(args.color))
+        if comparison is not None:
+            text += "\n\n" + render_baseline(comparison, args.baseline)
+        if args.save_baseline:
+            text += "\n\nBaseline saved · %s" % args.save_baseline
+        print(text)
 
     if report.errors:
         return EXIT_FINDINGS
     if args.strict and report.warnings:
+        return EXIT_FINDINGS
+    if comparison is not None and comparison["regression"]:
         return EXIT_FINDINGS
     return EXIT_OK
 

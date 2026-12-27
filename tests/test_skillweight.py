@@ -516,5 +516,267 @@ class ExampleTests(unittest.TestCase):
         json.dumps(report.to_dict(), ensure_ascii=False)
 
 
+class BaselineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name) / "skills"
+        self.base.mkdir()
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
+        make_skill(
+            self.base,
+            "beta",
+            "name: beta\ndescription: Plan a tomato watering rota for July. Use when the user asks about garden watering.\n",
+        )
+        self.baseline_path = Path(self.tmp.name) / "baseline.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def report(self):
+        report, problems = sw.build_report([str(self.base)])
+        self.assertEqual(problems, [])
+        return report
+
+    def save_baseline(self):
+        snapshot = sw.baseline_snapshot(self.report())
+        self.baseline_path.write_text(json.dumps(snapshot), encoding="utf-8")
+        return snapshot
+
+    # -- snapshot and parser --------------------------------------------
+    def test_snapshot_shape(self):
+        snapshot = sw.baseline_snapshot(self.report())
+        self.assertEqual(snapshot["tool"], "skillweight")
+        self.assertEqual(snapshot["baseline_format"], sw.BASELINE_FORMAT)
+        self.assertEqual(snapshot["summary"]["skill_count"], 2)
+        self.assertEqual(
+            snapshot["summary"]["startup_metadata_tokens"], self.report().startup_tokens
+        )
+        self.assertEqual([s["name"] for s in snapshot["skills"]], ["alpha", "beta"])
+        self.assertIn("findings", snapshot["skills"][0])
+
+    def test_snapshot_is_json_serializable_and_validates(self):
+        snapshot = json.loads(json.dumps(sw.baseline_snapshot(self.report())))
+        self.assertEqual(sw.parse_baseline(snapshot)["summary"]["skill_count"], 2)
+
+    def test_parse_baseline_rejects_other_document(self):
+        with self.assertRaises(sw.BaselineError):
+            sw.parse_baseline({"tool": "something-else"})
+        with self.assertRaises(sw.BaselineError):
+            sw.parse_baseline([])
+
+    def test_parse_baseline_rejects_unknown_format(self):
+        snapshot = sw.baseline_snapshot(self.report())
+        snapshot["baseline_format"] = 99
+        with self.assertRaises(sw.BaselineError):
+            sw.parse_baseline(snapshot)
+
+    def test_parse_baseline_rejects_missing_summary_or_bad_skill(self):
+        snapshot = sw.baseline_snapshot(self.report())
+        del snapshot["summary"]
+        with self.assertRaises(sw.BaselineError):
+            sw.parse_baseline(snapshot)
+        snapshot = sw.baseline_snapshot(self.report())
+        snapshot["skills"][0]["meta_tokens"] = "41"
+        with self.assertRaises(sw.BaselineError):
+            sw.parse_baseline(snapshot)
+
+    # -- comparison ------------------------------------------------------
+    def test_identical_scan_has_no_change(self):
+        baseline = self.save_baseline()
+        comparison = sw.compare_baseline(self.report(), baseline)
+        for key in ("startup_metadata_tokens", "body_tokens", "skill_count", "errors", "warnings"):
+            self.assertEqual(comparison["summary"][key]["delta"], 0, key)
+        self.assertEqual(comparison["added"], [])
+        self.assertEqual(comparison["removed"], [])
+        self.assertEqual(comparison["changed"], [])
+        self.assertEqual(comparison["new_findings"], [])
+        self.assertEqual(comparison["resolved_findings"], [])
+        self.assertFalse(comparison["regression"])
+
+    def test_growth_is_reported_per_skill(self):
+        baseline = self.save_baseline()
+        make_skill(
+            self.base,
+            "alpha",
+            "name: alpha\ndescription: %s Also writes the cover note.\n"
+            % GOOD_DESC.replace("weekly", "monthly"),
+        )
+        comparison = sw.compare_baseline(self.report(), baseline)
+        self.assertGreater(comparison["summary"]["startup_metadata_tokens"]["delta"], 0)
+        changed = {entry["label"]: entry for entry in comparison["changed"]}
+        self.assertIn("alpha", changed)
+        self.assertGreater(changed["alpha"]["meta_delta"], 0)
+        self.assertEqual(changed["alpha"]["meta_before"], baseline["skills"][0]["meta_tokens"])
+        self.assertFalse(comparison["regression"])
+
+    def test_added_and_removed_skills(self):
+        baseline = self.save_baseline()
+        (self.base / "beta" / "SKILL.md").unlink()
+        make_skill(self.base, "gamma", "name: gamma\ndescription: Export invoices to PDF. Use when the user asks for an invoice PDF.\n")
+        comparison = sw.compare_baseline(self.report(), baseline)
+        self.assertEqual(comparison["added"], ["gamma"])
+        self.assertEqual(comparison["removed"], ["beta"])
+        self.assertEqual(comparison["summary"]["skill_count"]["delta"], 0)
+
+    def test_new_and_resolved_findings(self):
+        baseline = self.save_baseline()
+        # alpha loses its when-to-use cue, so W031 appears in the new scan
+        make_skill(self.base, "alpha", "name: alpha\ndescription: Turns a folder of notes into a weekly report and weekly summary for a progress overview of notes.\n")
+        make_skill(
+            self.base,
+            "beta",
+            "name: beta\ndescription: Plan a tomato watering rota for July. Use when the user asks about garden watering.\n",
+        )
+        comparison = sw.compare_baseline(self.report(), baseline)
+        new_codes = {entry["code"] for entry in comparison["new_findings"]}
+        self.assertIn("W031", new_codes)
+        # baseline had no findings; nothing was resolved
+        self.assertEqual(comparison["resolved_findings"], [])
+
+    def test_resolved_finding_is_reported(self):
+        make_skill(self.base, "gamma", "name: gamma\ndescription: Short.\n")
+        baseline = self.save_baseline()
+        gamma_before = [s for s in baseline["skills"] if s["name"] == "gamma"][0]
+        self.assertTrue(any(f["code"] == "W030" for f in gamma_before["findings"]))
+        make_skill(
+            self.base,
+            "gamma",
+            "name: gamma\ndescription: Export invoices to PDF. Use when the user asks for an invoice PDF.\n",
+        )
+        comparison = sw.compare_baseline(self.report(), baseline)
+        resolved = {entry["code"] for entry in comparison["resolved_findings"]}
+        self.assertIn("W030", resolved)
+        self.assertEqual([entry for entry in comparison["new_findings"] if entry["skill"] == "gamma"], [])
+
+    def test_max_growth_marks_regression_only_when_exceeded(self):
+        baseline = self.save_baseline()
+        make_skill(
+            self.base,
+            "alpha",
+            "name: alpha\ndescription: %s Also mentions a summary appendix for readers.\n" % GOOD_DESC,
+        )
+        grown = sw.compare_baseline(self.report(), baseline)
+        growth = grown["growth"]
+        self.assertGreater(growth, 0)
+        self.assertFalse(sw.compare_baseline(self.report(), baseline, max_growth=growth)["regression"])
+        self.assertTrue(sw.compare_baseline(self.report(), baseline, max_growth=growth - 1)["regression"])
+        self.assertTrue(sw.compare_baseline(self.report(), baseline, max_growth=0)["regression"])
+
+    # -- CLI -------------------------------------------------------------
+    def test_cli_save_baseline_writes_snapshot(self):
+        code, out, err = run_cli([str(self.base), "--save-baseline", str(self.baseline_path)])
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Baseline saved", out)
+        payload = json.loads(self.baseline_path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["summary"]["skill_count"], 2)
+
+    def test_cli_baseline_compare_text(self):
+        self.save_baseline()
+        code, out, _ = run_cli([str(self.base), "--baseline", str(self.baseline_path)])
+        self.assertEqual(code, 0)
+        self.assertIn("Baseline · %s" % self.baseline_path, out)
+        self.assertIn("startup metadata", out)
+        self.assertIn("(0)", out)
+
+    def test_cli_baseline_compare_json(self):
+        self.save_baseline()
+        code, out, _ = run_cli([str(self.base), "--baseline", str(self.baseline_path), "--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertIn("baseline", payload)
+        self.assertEqual(payload["baseline"]["summary"]["startup_metadata_tokens"]["delta"], 0)
+        self.assertFalse(payload["baseline"]["regression"])
+
+    def test_cli_json_save_baseline_note(self):
+        code, out, _ = run_cli([str(self.base), "--json", "--save-baseline", str(self.baseline_path)])
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload["baseline_saved"], str(self.baseline_path))
+        self.assertTrue(self.baseline_path.exists())
+
+    def test_cli_max_growth_fails_on_growth(self):
+        self.save_baseline()
+        make_skill(
+            self.base,
+            "alpha",
+            "name: alpha\ndescription: %s Also mentions a summary appendix for readers.\n" % GOOD_DESC,
+        )
+        code, out, _ = run_cli(
+            [str(self.base), "--baseline", str(self.baseline_path), "--max-growth", "1"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("REGRESSION", out)
+        code, _, _ = run_cli([str(self.base), "--baseline", str(self.baseline_path)])
+        self.assertEqual(code, 0, "without --max-growth growth alone never fails")
+
+    def test_cli_max_growth_ok_within_limit(self):
+        self.save_baseline()
+        make_skill(
+            self.base,
+            "alpha",
+            "name: alpha\ndescription: %s Also mentions a summary appendix.\n" % GOOD_DESC,
+        )
+        code, out, _ = run_cli(
+            [str(self.base), "--baseline", str(self.baseline_path), "--max-growth", "200"]
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK — startup metadata change", out)
+
+    def test_cli_compare_then_overwrite_baseline(self):
+        self.save_baseline()
+        make_skill(
+            self.base,
+            "alpha",
+            "name: alpha\ndescription: %s Also mentions a summary appendix.\n" % GOOD_DESC,
+        )
+        argv = [
+            str(self.base),
+            "--baseline",
+            str(self.baseline_path),
+            "--save-baseline",
+            str(self.baseline_path),
+            "--max-growth",
+            "0",
+        ]
+        code, out, _ = run_cli(argv)
+        self.assertEqual(code, 1)
+        self.assertIn("REGRESSION", out)
+        # the snapshot now records the larger scan, so the next run is clean
+        code, out, _ = run_cli(argv)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("REGRESSION", out)
+
+    def test_cli_max_growth_requires_baseline(self):
+        with self.assertRaises(SystemExit) as ctx:
+            run_cli([str(self.base), "--max-growth", "5"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_cli_negative_max_growth_rejected(self):
+        self.save_baseline()
+        with self.assertRaises(SystemExit) as ctx:
+            run_cli([str(self.base), "--baseline", str(self.baseline_path), "--max-growth", "-1"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_cli_missing_baseline_file_exit_two(self):
+        code, _, err = run_cli([str(self.base), "--baseline", str(self.baseline_path)])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read baseline", err)
+
+    def test_cli_corrupt_or_foreign_baseline_exit_two(self):
+        self.baseline_path.write_text("not json", encoding="utf-8")
+        code, _, err = run_cli([str(self.base), "--baseline", str(self.baseline_path)])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read baseline", err)
+        self.baseline_path.write_text(json.dumps({"tool": "other"}), encoding="utf-8")
+        code, _, err = run_cli([str(self.base), "--baseline", str(self.baseline_path)])
+        self.assertEqual(code, 2)
+        self.assertIn("not a skillweight baseline", err)
+
+    def test_cli_unwritable_save_baseline_exit_two(self):
+        code, _, err = run_cli([str(self.base), "--save-baseline", str(self.base)])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot write baseline", err)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
