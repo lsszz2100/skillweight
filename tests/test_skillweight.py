@@ -322,6 +322,62 @@ class SkillValidationTests(unittest.TestCase):
         skill = sw.analyse_skill(skill_dir / "SKILL.md")
         self.assertIn("E000", codes(skill))
 
+    def test_reference_weight_counts_referenced_text_files(self):
+        extras = {
+            "scripts/run.py": "print('ok')\n" * 10,
+            "references/guide.md": "# Guide\n\n" + "word " * 100,
+        }
+        skill = self.analyse(
+            body="# Steps\n\nRun `scripts/run.py` and read `references/guide.md`.\n",
+            extras=extras,
+        )
+        expected = sw.estimate_tokens(extras["scripts/run.py"]) + sw.estimate_tokens(
+            extras["references/guide.md"]
+        )
+        self.assertEqual(skill.reference_tokens, expected)
+        self.assertGreater(skill.reference_tokens, 0)
+
+    def test_reference_weight_skips_binary_files(self):
+        skill_dir = make_skill(
+            self.base,
+            "my-skill",
+            body="# Steps\n\nSee `assets/logo.png` and `references/notes.md`.\n",
+            extras={"references/notes.md": "text\n"},
+        )
+        (skill_dir / "assets").mkdir()
+        (skill_dir / "assets" / "logo.png").write_bytes(b"\x89PNG\x00\x00binary")
+        skill = sw.analyse_skill(skill_dir / "SKILL.md")
+        self.assertIn("assets/logo.png", skill.referenced_files)
+        self.assertEqual(skill.reference_tokens, sw.estimate_tokens("text\n"))
+
+    def test_unreferenced_bundled_file_warns(self):
+        skill = self.analyse(
+            body="# Steps\n\nRead `references/guide.md`.\n",
+            extras={
+                "references/guide.md": "# guide\n",
+                "references/old.md": "old\n",
+                "scripts/unused.py": "pass\n",
+            },
+        )
+        messages = [f.message for f in skill.findings if f.code == "W056"]
+        self.assertEqual(len(messages), 2, messages)
+        self.assertTrue(any("references/old.md" in m for m in messages))
+        self.assertTrue(any("scripts/unused.py" in m for m in messages))
+
+    def test_wildcard_and_folder_mentions_count_as_references(self):
+        skill = self.analyse(
+            body="# Steps\n\nRun `scripts/*.py`, then see references/ for details.\n",
+            extras={"scripts/a.py": "a\n", "scripts/b.py": "b\n", "references/x.md": "x\n"},
+        )
+        self.assertNotIn("W056", codes(skill))
+
+    def test_referenced_file_is_not_flagged_as_unreferenced(self):
+        skill = self.analyse(
+            body="# Steps\n\nSee `references/guide.md`.\n",
+            extras={"references/guide.md": "# guide\n"},
+        )
+        self.assertNotIn("W056", codes(skill))
+
 
 class CrossCheckTests(unittest.TestCase):
     def setUp(self):
@@ -366,6 +422,65 @@ class CrossCheckTests(unittest.TestCase):
         make_skill(self.base, "beta", "name: beta\ndescription: %s\n" % desc)
         report = self.report(overlap_threshold=0.0)
         self.assertNotIn("W052", codes(report.skills[0]))
+
+    DUPLICATE_BODY = (
+        "# Workflow\n\n"
+        "Collect every commit message from the current branch, sort them into added, changed, fixed and removed, "
+        "rewrite each subject line for readers, drop merge commits and version bumps, then write one short paragraph "
+        "for each group with the requester name, date, repository and tag.\n"
+    )
+
+    def test_duplicate_body_warns(self):
+        make_skill(
+            self.base,
+            "alpha",
+            "name: alpha\ndescription: Summarise git history for a release. Use when the user asks for the release summary.\n",
+            body=self.DUPLICATE_BODY,
+        )
+        make_skill(
+            self.base,
+            "beta",
+            "name: beta\ndescription: Plan seasonal vegetable planting dates. Use when the user asks about garden beds.\n",
+            body=self.DUPLICATE_BODY,
+        )
+        report = self.report()
+        found = {s.name: codes(s) for s in report.skills}
+        self.assertIn("W055", found["alpha"])
+        self.assertIn("W055", found["beta"])
+        self.assertNotIn("W052", found["alpha"])
+
+    def test_short_identical_bodies_are_not_flagged(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
+        make_skill(
+            self.base,
+            "beta",
+            "name: beta\ndescription: Plan a tomato watering rota for July. Use when the user asks about garden watering.\n",
+        )
+        report = self.report()
+        for skill in report.skills:
+            self.assertNotIn("W055", codes(skill))
+
+    def test_body_overlap_can_be_disabled(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC, body=self.DUPLICATE_BODY)
+        make_skill(
+            self.base,
+            "beta",
+            "name: beta\ndescription: Plan a tomato watering rota for July. Use when the user asks about garden watering.\n",
+            body=self.DUPLICATE_BODY,
+        )
+        report = self.report(overlap_threshold=0.0)
+        for skill in report.skills:
+            self.assertNotIn("W055", codes(skill))
+
+    def test_ignore_skips_matching_directory(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
+        make_skill(
+            self.base,
+            "vendor-beta",
+            "name: vendor-beta\ndescription: Plan a tomato watering rota for July. Use when the user asks about garden watering.\n",
+        )
+        report = self.report(ignore=["vendor-*"])
+        self.assertEqual([s.name for s in report.skills], ["alpha"])
 
     def test_duplicate_name(self):
         make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
@@ -484,6 +599,37 @@ class CliTests(unittest.TestCase):
         code, out, _ = run_cli([str(self.base), "--color", "never"])
         self.assertNotIn("\x1b[", out)
 
+    def test_ignore_option_is_repeatable(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
+        make_skill(
+            self.base,
+            "vendor-beta",
+            "name: vendor-beta\ndescription: Plan a tomato watering rota for July. Use when the user asks about garden watering.\n",
+        )
+        make_skill(
+            self.base,
+            "gamma",
+            "name: gamma\ndescription: Export invoices to PDF. Use when the user asks for an invoice PDF.\n",
+        )
+        code, out, _ = run_cli([str(self.base), "--ignore", "vendor-*", "--ignore", "gamma", "--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual([s["name"] for s in payload["skills"]], ["alpha"])
+
+    def test_json_summary_has_reference_tokens(self):
+        make_skill(
+            self.base,
+            "alpha",
+            "name: alpha\ndescription: %s\n" % GOOD_DESC,
+            body="# Steps\n\nSee `references/guide.md`.\n",
+            extras={"references/guide.md": "# Guide\n\n" + "word " * 50},
+        )
+        code, out, _ = run_cli([str(self.base), "--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload["summary"]["reference_tokens"], payload["skills"][0]["reference_tokens"])
+        self.assertGreater(payload["summary"]["reference_tokens"], 0)
+
 
 class ExampleTests(unittest.TestCase):
     def test_examples_report(self):
@@ -514,6 +660,13 @@ class ExampleTests(unittest.TestCase):
     def test_json_serializable(self):
         report, _ = sw.build_report([str(ROOT / "examples" / "skills")])
         json.dumps(report.to_dict(), ensure_ascii=False)
+
+    def test_examples_reference_weight_and_no_unreferenced_files(self):
+        report, _ = sw.build_report([str(ROOT / "examples" / "skills")])
+        self.assertEqual(report.reference_tokens, sum(s.reference_tokens for s in report.skills))
+        self.assertGreater(report.reference_tokens, 0)
+        for skill in report.skills:
+            self.assertNotIn("W056", codes(skill), skill.name)
 
 
 class BaselineTests(unittest.TestCase):

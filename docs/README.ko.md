@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 96](https://img.shields.io/badge/tests-96%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 108](https://img.shields.io/badge/tests-108%20passing-15803D)](tests/test_skillweight.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -37,19 +37,19 @@ python3 skillweight.py examples/skills
 ```
 
 ```text
-skillweight 0.2.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
+skillweight 0.3.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
 
-  #  Skill             Status  Meta  Body  Lines
-  -  ----------------  ------  ----  ----  -----
-  1  changelog-writer  WARN    41    137   12
-  2  release-notes     WARN    42    131   11
-  3  weekly-report     PASS    41    145   12
+  #  Skill             Status  Meta  Body  Refs  Lines
+  -  ----------------  ------  ----  ----  ----  -----
+  1  changelog-writer  WARN    41    137   121   12
+  2  release-notes     WARN    42    131   164   11
+  3  weekly-report     PASS    41    145   176   12
 
 Findings
   changelog-writer  WARNING W052  description overlaps release-notes by 67% — competing triggers
   release-notes     WARNING W052  description overlaps changelog-writer by 67% — competing triggers
 
-1 pass · 2 warn · 0 error · body (on activation) ≈ 413 tokens across 3 skills
+1 pass · 2 warn · 0 error · body (on activation) ≈ 413 tokens across 3 skills · references (on demand) ≈ 461 tokens
 ```
 
 CI용 기계 판독 결과:
@@ -117,12 +117,18 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 | `W052` | 두 스킬의 설명이 `--overlap`(기본 0.45, 단어 집합 Jaccard) 이상 겹침 |
 | `W053` | 서로 다른 폴더에 같은 스킬 이름 |
 | `W054` | 알 수 없는 프런트매터 필드 |
+| `W055` | 두 스킬의 본문이 단어 집합의 60% 이상 겹침 (본문마다 서로 다른 단어 25개 이상일 때) — 중복 지침이므로 공통 참조 파일로 나누기 |
+| `W056` | `scripts/`·`references/`·`assets/` 아래 있지만 본문에서 한 번도 언급하지 않는 파일 (`scripts/*.py` 같은 와일드카드나 `scripts/` 폴더 언급은 참조로 인정) |
 | `W060` | 시작 메타데이터 합계가 `--budget` 초과 |
 
 설명 겹침이 중요한 이유는 모델이 설명만 보고 스킬을 고르기 때문입니다. 단어를 대부분 공유하는
 두 설명은 같은 요청에서 서로 경쟁합니다. 각자의 "사용 시점" 문장을 날카롭게 하거나 하나로
 합치면 됩니다. 이 검사는 단어 집합(영문 단어, 공백으로 나뉜 CJK 덩어리)을 비교하는 참고 지표이지
 판정은 아닙니다.
+
+`Refs` 열은 스킬이 참조해 필요할 때 읽는 파일(3단계)의 추정 토큰입니다. `scripts/`·`references/`·`assets/` 아래 참조된 텍스트 파일의 합이며 바이너리 파일은 건너뜁니다. 같은 값이 `--json`에 스킬별 `reference_tokens`와 `summary.reference_tokens`로 들어갑니다.
+
+`W055`는 설명과 같은 단어 집합 점수로 `SKILL.md` 본문을 비교하며, 어느 한쪽이라도 서로 다른 단어가 25개 미만이면 건너뜁니다. `W056`은 `scripts/`·`references/`·`assets/` 아래 있지만 본문에서 언급하지 않는 파일을 알려 줍니다. `scripts/*.py` 같은 와일드카드나 `scripts/` 폴더 언급은 참조로 봅니다.
 
 ## 옵션
 
@@ -134,6 +140,7 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 | `--overlap FLOAT` | `0.45` | 유사도 임계값 0–1, `0`이면 겹침 검사 끔 |
 | `--strict` | 끔 | 경고도 종료 코드 1로 처리 |
 | `--json` | 끔 | 표 대신 JSON 보고서 출력 |
+| `--ignore GLOB` | 끔 | 디렉터리 이름·경로가 GLOB와 맞는 스킬 건너뛰기, 여러 번 지정 가능 |
 | `--baseline FILE` | 끔 | 저장한 스냅샷과 비교하고 `Baseline` 블록을 추가 |
 | `--save-baseline FILE` | 끔 | 이 스캔의 스냅샷 저장 (`--baseline`과 함께 쓰면 비교 뒤 덮어씀) |
 | `--max-growth N` | 끔 | `--baseline`과 함께: 시작 메타데이터가 N토큰 넘게 늘면 종료 코드 1 (`0`이면 조금이라도 늘면 실패) |
@@ -148,6 +155,7 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 - **시작 메타데이터** = 찾은 모든 스킬의 `estimate_tokens(name + description)` 합. 규격은 스킬당 약
   100토큰을 언급하지만, 이 도구는 가정 대신 실제 설명을 측정합니다.
 - **본문** = 프런트매터 뒤의 마크다운, 비어 있지 않은 줄 수로 셈.
+- **참조 파일** = 존재하는 참조 텍스트 파일의 `estimate_tokens` 합. NUL 바이트가 있는 바이너리 파일은 건너뜁니다.
 - **토큰 추정**: 라틴 문자 4자 ≈ 1토큰, CJK 1자 ≈ 1토큰, 기타 비ASCII ≈ 0.5. 파일을 비교하고
   이상치를 잡기 위한 휴리스틱이며, 실제 모델 토크나이저와는 ±20% 정도 차이가 날 수 있습니다.
 
@@ -172,7 +180,7 @@ examples/skills/
   changelog-writer/SKILL.md        유효한 스킬 + scripts/collect_commits.py
   release-notes/SKILL.md           일부러 changelog-writer와 겹치는 스킬 + references/style-guide.md
   weekly-report/SKILL.md           유효한 스킬 + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          단위·종단 테스트 96개
+tests/test_skillweight.py          단위·종단 테스트 108개
 docs/                              한국어 / 일본어 / 중국어 README
 ```
 

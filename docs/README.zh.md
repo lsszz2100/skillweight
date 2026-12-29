@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 96](https://img.shields.io/badge/tests-96%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 108](https://img.shields.io/badge/tests-108%20passing-15803D)](tests/test_skillweight.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -35,19 +35,19 @@ python3 skillweight.py examples/skills
 ```
 
 ```text
-skillweight 0.2.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
+skillweight 0.3.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
 
-  #  Skill             Status  Meta  Body  Lines
-  -  ----------------  ------  ----  ----  -----
-  1  changelog-writer  WARN    41    137   12
-  2  release-notes     WARN    42    131   11
-  3  weekly-report     PASS    41    145   12
+  #  Skill             Status  Meta  Body  Refs  Lines
+  -  ----------------  ------  ----  ----  ----  -----
+  1  changelog-writer  WARN    41    137   121   12
+  2  release-notes     WARN    42    131   164   11
+  3  weekly-report     PASS    41    145   176   12
 
 Findings
   changelog-writer  WARNING W052  description overlaps release-notes by 67% — competing triggers
   release-notes     WARNING W052  description overlaps changelog-writer by 67% — competing triggers
 
-1 pass · 2 warn · 0 error · body (on activation) ≈ 413 tokens across 3 skills
+1 pass · 2 warn · 0 error · body (on activation) ≈ 413 tokens across 3 skills · references (on demand) ≈ 461 tokens
 ```
 
 供 CI 使用的机器可读报告：
@@ -108,11 +108,17 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 | `W052` | 两个 skill 的描述重叠达到 `--overlap`（默认 0.45，词集合 Jaccard） |
 | `W053` | 不同文件夹中存在同名 skill |
 | `W054` | 未知的 frontmatter 字段 |
+| `W055` | 两个 skill 的正文词集合重叠达到 60% 以上（每篇正文至少 25 个不同单词）—— 重复的指令，请改用共享引用文件 |
+| `W056` | 位于 `scripts/`、`references/` 或 `assets/` 下但正文从未提及的文件（`scripts/*.py` 这类通配符或单独提到 `scripts/` 目录也算引用） |
 | `W060` | 启动元数据总量超过 `--budget` |
 
 描述重叠之所以重要，是因为模型只能凭描述来选择 skill。大部分词汇相同的两个描述会争夺同一类请求；
 解决办法是让各自的"何时使用"更鲜明，或者合并二者。这个检查比较词集合（英文单词和按空白切分的
 CJK 片段），只是提示，不是结论。
+
+`Refs` 列是 skill 引用的文件（第 3 层，按需读取）的估算 token：`scripts/`、`references/`、`assets/` 下被引用的文本文件之和，二进制文件会跳过。同样的数值在 `--json` 中以每个 skill 的 `reference_tokens` 和 `summary.reference_tokens` 给出。
+
+`W055` 用与描述相同的词集合分数比较 `SKILL.md` 正文，任意一边正文的不同单词少于 25 个时不判定。`W056` 列出位于 `scripts/`、`references/`、`assets/` 下但正文从未提及的文件——`scripts/*.py` 这类通配符或单独提到 `scripts/` 目录都算引用。
 
 ## 选项
 
@@ -124,6 +130,7 @@ CJK 片段），只是提示，不是结论。
 | `--overlap FLOAT` | `0.45` | 相似度阈值 0–1，`0` 表示关闭重叠检查 |
 | `--strict` | 关闭 | 警告也会使退出码为 1 |
 | `--json` | 关闭 | 输出 JSON 报告而不是表格 |
+| `--ignore GLOB` | 关闭 | 跳过目录名或路径匹配 GLOB 的 skill（可重复指定） |
 | `--baseline FILE` | 关闭 | 与保存的快照比较，并追加 `Baseline` 区块 |
 | `--save-baseline FILE` | 关闭 | 保存本次扫描的快照（与 `--baseline` 同用时先比较再覆盖） |
 | `--max-growth N` | 关闭 | 配合 `--baseline`：启动元数据增长超过 N 个 token 时退出码 1（`0` 表示任何增长都失败） |
@@ -138,6 +145,7 @@ CJK 片段），只是提示，不是结论。
 - **启动元数据** = 所有找到的 skill 的 `estimate_tokens(name + description)` 之和。规范提到每个 skill
   约 100 token 的元数据；本工具不假设，而是实测描述。
 - **正文** = frontmatter 之后的 Markdown，按非空行计数。
+- **引用文件** = 对存在的引用文本文件求和 `estimate_tokens`；含 NUL 字节的二进制文件会被跳过。
 - **token 估算**：4 个拉丁字符 ≈ 1 token，1 个 CJK 字符 ≈ 1 token，其他非 ASCII ≈ 0.5。它只是用于
   比较文件、发现异常值的启发式方法，与具体模型的 tokenizer 相比约有 ±20% 的偏差。
 
@@ -160,7 +168,7 @@ examples/skills/
   changelog-writer/SKILL.md        有效的 skill + scripts/collect_commits.py
   release-notes/SKILL.md           故意与 changelog-writer 重叠的 skill + references/style-guide.md
   weekly-report/SKILL.md           有效的 skill + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          96 个单元与端到端测试
+tests/test_skillweight.py          108 个单元与端到端测试
 docs/                              韩语 / 日语 / 中文 README
 ```
 

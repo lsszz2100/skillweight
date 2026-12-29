@@ -1,5 +1,19 @@
 # Release history
 
+## 2026-12-29 — v0.3.0
+
+- Reference weight (level 3): the table now has a `Refs` column and the summary line a
+  `references (on demand)` total — the estimated tokens of the text files a skill references
+  under `scripts/`, `references/` and `assets/`. The same numbers are in `--json` as
+  `reference_tokens` per skill and `summary.reference_tokens`; binary referenced files are skipped.
+- `W055` duplicate body: two skills whose SKILL.md bodies share at least 60% of their word set
+  (both with 25+ distinct words) are flagged — copy-pasted instructions should share a reference.
+- `W056` unreferenced file: a file shipped under `scripts/`, `references/` or `assets/` that the
+  body never mentions is flagged. Wildcard mentions such as `scripts/*.py` and a bare folder
+  mention like `scripts/` count as references.
+- `--ignore GLOB` (repeatable): skip skills whose directory name or path matches the glob.
+- 12 new tests (108 total).
+
 ## 2026-12-27 — v0.2.0
 
 - Baseline snapshots: `--save-baseline FILE` writes a compact JSON snapshot of a scan

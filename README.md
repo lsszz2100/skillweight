@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 96](https://img.shields.io/badge/tests-96%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 108](https://img.shields.io/badge/tests-108%20passing-15803D)](tests/test_skillweight.py)
 [![CI](https://github.com/lsszz2100/skillweight/actions/workflows/ci.yml/badge.svg)](https://github.com/lsszz2100/skillweight/actions/workflows/ci.yml)
 
 [English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
@@ -39,19 +39,19 @@ python3 skillweight.py examples/skills
 ```
 
 ```text
-skillweight 0.2.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
+skillweight 0.3.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
 
-  #  Skill             Status  Meta  Body  Lines
-  -  ----------------  ------  ----  ----  -----
-  1  changelog-writer  WARN    41    137   12
-  2  release-notes     WARN    42    131   11
-  3  weekly-report     PASS    41    145   12
+  #  Skill             Status  Meta  Body  Refs  Lines
+  -  ----------------  ------  ----  ----  ----  -----
+  1  changelog-writer  WARN    41    137   121   12
+  2  release-notes     WARN    42    131   164   11
+  3  weekly-report     PASS    41    145   176   12
 
 Findings
   changelog-writer  WARNING W052  description overlaps release-notes by 67% — competing triggers
   release-notes     WARNING W052  description overlaps changelog-writer by 67% — competing triggers
 
-1 pass · 2 warn · 0 error · body (on activation) ≈ 413 tokens across 3 skills
+1 pass · 2 warn · 0 error · body (on activation) ≈ 413 tokens across 3 skills · references (on demand) ≈ 461 tokens
 ```
 
 Machine-readable report for CI:
@@ -123,12 +123,24 @@ and no partial comparison.
 | `W052` | Two skills' descriptions overlap by at least `--overlap` (default 0.45, Jaccard on words) |
 | `W053` | Duplicate skill name across folders |
 | `W054` | Unknown frontmatter field |
+| `W055` | Two skills' bodies share at least 60% of their word set (each body needs 25+ distinct words) — duplicate instructions; share a reference instead |
+| `W056` | A file under `scripts/`, `references/` or `assets/` that the body never mentions (a wildcard like `scripts/*.py` or a bare `scripts/` mention counts) |
 | `W060` | Startup metadata total over `--budget` |
 
 Overlap matters because the model chooses a skill from its description alone. Two descriptions
 that share most of their words compete for the same prompts; the fix is to sharpen each one's
 "when to use" clause or merge the pair. The check compares word sets (English words, and
 whitespace-delimited CJK runs) and is a hint, not a verdict.
+
+The `Refs` column is the estimated tokens of the files a skill references and reads on demand
+(level 3): its referenced text files under `scripts/`, `references/` and `assets/`. Binary
+referenced files are skipped. The same numbers are in `--json` as `reference_tokens` per skill
+and in `summary.reference_tokens`.
+
+`W055` compares SKILL.md bodies with the same word-set score as descriptions and ignores pairs
+where either body has fewer than 25 distinct words. `W056` lists files shipped under
+`scripts/`, `references/` or `assets/` that the body never mentions — a wildcard such as
+`scripts/*.py` or a bare folder mention like `scripts/` counts as a reference.
 
 ## Options
 
@@ -140,6 +152,7 @@ whitespace-delimited CJK runs) and is a hint, not a verdict.
 | `--overlap FLOAT` | `0.45` | Similarity threshold 0–1; `0` disables the overlap check |
 | `--strict` | off | Warnings also make the exit code 1 |
 | `--json` | off | Print a JSON report instead of the table |
+| `--ignore GLOB` | off | Skip skills whose directory name or path matches GLOB; repeat the flag for more patterns |
 | `--baseline FILE` | off | Compare this scan with a saved snapshot; adds a `Baseline` block |
 | `--save-baseline FILE` | off | Write a snapshot of this scan (after comparing, if `--baseline` is also given) |
 | `--max-growth N` | off | With `--baseline`: exit 1 when startup metadata grows by more than N tokens (`0` = any growth) |
@@ -156,6 +169,8 @@ could not be used.
   quotes about 100 tokens of metadata per skill; the tool measures the actual descriptions
   instead of assuming.
 - **Body** = the Markdown after the frontmatter, counted over non-empty lines.
+- **References** = `estimate_tokens` summed over the referenced text files that exist;
+  binary files (containing a NUL byte) are skipped.
 - **Token estimate**: 4 Latin characters ≈ 1 token, 1 CJK character ≈ 1 token, other
   non-ASCII ≈ 0.5. It is a heuristic for comparing files and catching outliers; expect roughly
   ±20% against a particular model's tokenizer.
@@ -182,7 +197,7 @@ examples/skills/
   changelog-writer/SKILL.md        valid skill + scripts/collect_commits.py
   release-notes/SKILL.md           overlaps with changelog-writer on purpose + references/style-guide.md
   weekly-report/SKILL.md           valid skill + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          96 unit and end-to-end tests
+tests/test_skillweight.py          108 unit and end-to-end tests
 docs/                              README in ko / ja / zh
 ```
 
@@ -194,7 +209,7 @@ python3 skillweight.py examples/skills
 python3 skillweight.py examples/skills --strict; echo "exit=$?"   # 1: the examples show an overlap warning
 ```
 
-Built with no runtime dependencies so it installs anywhere Python does. CI runs the 96 tests on
+Built with no runtime dependencies so it installs anywhere Python does. CI runs the 108 tests on
 Python 3.9–3.13 and the example report on every push.
 
 [License](LICENSE) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)

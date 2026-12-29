@@ -16,6 +16,7 @@ Zero runtime dependencies. Python 3.9+.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import math
 import os
@@ -25,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 # --- Specification limits (agentskills.io specification) ---------------------
 NAME_MAX = 64
@@ -64,6 +65,8 @@ SKIP_DIRS = {
 DEFAULT_BUDGET = 4000
 DEFAULT_CONTEXT_WINDOW = 200000
 DEFAULT_OVERLAP = 0.45
+BODY_OVERLAP = 0.60
+BODY_OVERLAP_MIN_TOKENS = 25
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -176,6 +179,7 @@ class Skill:
     meta_tokens: int = 0
     description_chars: int = 0
     referenced_files: List[str] = field(default_factory=list)
+    reference_tokens: int = 0
     findings: List[Finding] = field(default_factory=list)
 
     @property
@@ -205,6 +209,7 @@ class Skill:
             "body_lines": self.body_lines,
             "description_chars": self.description_chars,
             "referenced_files": list(self.referenced_files),
+            "reference_tokens": self.reference_tokens,
             "findings": [f.to_dict() for f in self.findings],
         }
 
@@ -227,6 +232,10 @@ class Report:
         return sum(s.body_tokens for s in self.skills)
 
     @property
+    def reference_tokens(self) -> int:
+        return sum(s.reference_tokens for s in self.skills)
+
+    @property
     def errors(self) -> int:
         return sum(1 for s in self.skills for f in s.findings if f.severity == "error") + sum(
             1 for f in self.global_findings if f.severity == "error"
@@ -247,6 +256,7 @@ class Report:
                 "warnings": self.warnings,
                 "startup_metadata_tokens": self.startup_tokens,
                 "body_tokens": self.body_tokens,
+                "reference_tokens": self.reference_tokens,
                 "budget": self.budget,
                 "context_window": self.context_window,
                 "budget_used_pct": _pct(self.startup_tokens, self.budget),
@@ -525,6 +535,71 @@ def find_references(body: str, skill_dir: Path) -> Tuple[List[str], List[str], L
     return existing, missing, too_deep
 
 
+def bundled_files(skill_dir: Path) -> List[str]:
+    """Relative POSIX paths of every file shipped under scripts/, references/ and assets/."""
+    found: List[str] = []
+    for folder in _CONVENTIONAL_DIRS:
+        root = skill_dir / folder
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                found.append(path.relative_to(skill_dir).as_posix())
+    return found
+
+
+def _folder_mentioned(body: str, folder: str) -> bool:
+    """True for a bare folder mention such as `scripts/`, not a path like `scripts/run.py`."""
+    pattern = r"(?<![A-Za-z0-9_./-])" + re.escape(folder) + r"/(?![A-Za-z0-9_-])"
+    return re.search(pattern, body) is not None
+
+
+def _wildcard_mentions(body: str) -> List[str]:
+    mentions: List[str] = []
+    for match in re.finditer(r"(?:scripts|references|assets)/[^\s`'\"()\[\]{}<>|,;:]+", body):
+        token = match.group(0).rstrip(".")
+        if any(char in token for char in "*?["):
+            mentions.append(token)
+    return mentions
+
+
+def unreferenced_files(skill_dir: Path, body: str, referenced: Sequence[str]) -> List[str]:
+    """Bundled files the body never mentions.
+
+    A bare folder mention (`scripts/`) or a wildcard (`scripts/*.py`) counts as a
+    reference, because both intentionally cover every file they match.
+    """
+    referenced_set = set(referenced)
+    wildcards = _wildcard_mentions(body)
+    orphans: List[str] = []
+    for rel in bundled_files(skill_dir):
+        if rel in referenced_set:
+            continue
+        if _folder_mentioned(body, rel.split("/", 1)[0]):
+            continue
+        if any(fnmatch.fnmatch(rel, pattern) for pattern in wildcards):
+            continue
+        orphans.append(rel)
+    return orphans
+
+
+def reference_weight(skill_dir: Path, references: Sequence[str]) -> int:
+    """Estimated tokens of the referenced text files a skill reads on demand."""
+    total = 0
+    for ref in references:
+        target = skill_dir / ref
+        if not target.is_file():
+            continue
+        try:
+            data = target.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in data:
+            continue
+        total += estimate_tokens(data.decode("utf-8", errors="replace"))
+    return total
+
+
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
@@ -664,10 +739,13 @@ def analyse_skill(path: Path) -> Skill:
 
     existing, missing, too_deep = find_references(body, path.parent)
     skill.referenced_files = existing
+    skill.reference_tokens = reference_weight(path.parent, existing)
     for ref in missing:
         skill.add("W050", "warning", "referenced file not found: %s" % ref)
     for ref in too_deep:
         skill.add("W051", "warning", "reference is more than one level deep: %s" % ref)
+    for orphan in unreferenced_files(path.parent, body, existing):
+        skill.add("W056", "warning", "unreferenced file: %s — not mentioned in the body" % orphan)
 
     meta_text = "%s\n%s" % (skill.name or "", skill.description or "")
     skill.meta_tokens = estimate_tokens(meta_text) if (skill.name or skill.description) else 0
@@ -732,13 +810,42 @@ def cross_checks(skills: List[Skill], overlap_threshold: float) -> None:
                         "description overlaps %s by %d%% — competing triggers" % (a.label, round(score * 100)),
                     )
 
+    # Duplicate bodies: two skills carrying the same instructions word for word
+    if overlap_threshold and overlap_threshold > 0:
+        bodies = [_overlap_tokens(s.body) for s in skills]
+        for i in range(len(skills)):
+            for j in range(i + 1, len(skills)):
+                a, b = skills[i], skills[j]
+                left, right = bodies[i], bodies[j]
+                if len(left) < BODY_OVERLAP_MIN_TOKENS or len(right) < BODY_OVERLAP_MIN_TOKENS:
+                    continue
+                union = left | right
+                score = len(left & right) / float(len(union)) if union else 0.0
+                if score >= BODY_OVERLAP:
+                    a.add(
+                        "W055",
+                        "warning",
+                        "body overlaps %s by %d%% — duplicate instructions; share a reference instead"
+                        % (b.label, round(score * 100)),
+                    )
+                    b.add(
+                        "W055",
+                        "warning",
+                        "body overlaps %s by %d%% — duplicate instructions; share a reference instead"
+                        % (a.label, round(score * 100)),
+                    )
+
 
 # ---------------------------------------------------------------------------
 # Discovery
 # ---------------------------------------------------------------------------
 
-def discover(paths: Sequence[str]) -> Tuple[List[Path], List[str]]:
-    """Return (skill files, problems)."""
+def discover(paths: Sequence[str], ignore: Sequence[str] = ()) -> Tuple[List[Path], List[str]]:
+    """Return (skill files, problems).
+
+    ``ignore`` holds glob patterns; a skill is skipped when its directory name,
+    directory path or SKILL.md path matches any of them.
+    """
     found: List[Path] = []
     problems: List[str] = []
     seen = set()
@@ -765,6 +872,17 @@ def discover(paths: Sequence[str]) -> Tuple[List[Path], List[str]]:
                     seen.add(key)
                     found.append(candidate)
     found.sort(key=lambda p: str(p))
+    if ignore:
+        patterns = list(ignore)
+        found = [
+            candidate
+            for candidate in found
+            if not any(
+                fnmatch.fnmatch(name, pattern)
+                for pattern in patterns
+                for name in (candidate.parent.name, candidate.parent.as_posix(), str(candidate))
+            )
+        ]
     return found, problems
 
 
@@ -773,8 +891,9 @@ def build_report(
     budget: int = DEFAULT_BUDGET,
     context_window: int = DEFAULT_CONTEXT_WINDOW,
     overlap_threshold: float = DEFAULT_OVERLAP,
+    ignore: Sequence[str] = (),
 ) -> Tuple[Optional[Report], List[str]]:
-    files, problems = discover(paths)
+    files, problems = discover(paths, ignore=ignore)
     if problems:
         return None, problems
     skills = [analyse_skill(path) for path in files]
@@ -875,7 +994,7 @@ def render_text(report: Report, color: bool = False) -> str:
     )
     out.append("")
 
-    header = ["#", "Skill", "Status", "Meta", "Body", "Lines"]
+    header = ["#", "Skill", "Status", "Meta", "Body", "Refs", "Lines"]
     rows: List[List[str]] = []
     for idx, skill in enumerate(report.skills, 1):
         rows.append(
@@ -885,6 +1004,7 @@ def render_text(report: Report, color: bool = False) -> str:
                 skill.status,
                 format(skill.meta_tokens, ","),
                 format(skill.body_tokens, ","),
+                format(skill.reference_tokens, ","),
                 str(skill.body_lines),
             ]
         )
@@ -928,10 +1048,12 @@ def render_text(report: Report, color: bool = False) -> str:
     warned = sum(1 for s in report.skills if s.status == "WARN")
     errored = sum(1 for s in report.skills if s.status == "ERROR")
     summary = "%d pass · %d warn · %d error" % (passed, warned, errored)
-    out.append(
-        "%s · body (on activation) ≈ %s tokens across %d skill%s"
-        % (summary, format(report.body_tokens, ","), count, "" if count == 1 else "s")
+    summary += " · body (on activation) ≈ %s tokens across %d skill%s" % (
+        format(report.body_tokens, ","), count, "" if count == 1 else "s",
     )
+    if report.reference_tokens:
+        summary += " · references (on demand) ≈ %s tokens" % format(report.reference_tokens, ",")
+    out.append(summary)
     return "\n".join(out)
 
 
@@ -1211,8 +1333,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="skillweight",
         description=(
             "Weigh the context cost of your Agent Skills: check every SKILL.md against the "
-            "Agent Skills specification, estimate startup / activation tokens, and flag "
-            "descriptions that overlap."
+            "Agent Skills specification, estimate startup / activation / reference tokens, "
+            "and flag overlapping descriptions, duplicate bodies and unreferenced files."
         ),
         epilog=(
             "Examples:\n"
@@ -1221,6 +1343,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  skillweight skills --json > skillweight.json\n"
             "  skillweight skills --save-baseline baseline.json\n"
             "  skillweight skills --baseline baseline.json --max-growth 25\n"
+            "  skillweight ~/.claude/skills --ignore 'plugin-*'\n"
             "\n"
             "Exit codes: 0 clean (warnings allowed), 1 errors, --strict warnings or a "
             "--max-growth regression, 2 usage error."
@@ -1245,10 +1368,17 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_OVERLAP,
         metavar="FLOAT",
-        help="description similarity threshold 0..1 (default: %.2f; 0 disables)" % DEFAULT_OVERLAP,
+        help="description overlap threshold 0..1 (default: %.2f; 0 disables the overlap checks)" % DEFAULT_OVERLAP,
     )
     parser.add_argument("--strict", action="store_true", help="treat warnings as errors for the exit code")
     parser.add_argument("--json", action="store_true", help="print a machine-readable JSON report")
+    parser.add_argument(
+        "--ignore",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="skip skills whose directory name or path matches GLOB (repeatable)",
+    )
     parser.add_argument(
         "--baseline",
         metavar="FILE",
@@ -1297,6 +1427,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         budget=args.budget,
         context_window=args.context_window,
         overlap_threshold=args.overlap,
+        ignore=args.ignore,
     )
     if report is None:
         for problem in problems:

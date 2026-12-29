@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 96](https://img.shields.io/badge/tests-96%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 108](https://img.shields.io/badge/tests-108%20passing-15803D)](tests/test_skillweight.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -37,19 +37,19 @@ python3 skillweight.py examples/skills
 ```
 
 ```text
-skillweight 0.2.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
+skillweight 0.3.0 · 3 skills · startup metadata ≈ 124 tokens (3.1% of budget 4,000 · 0.06% of window 200,000)
 
-  #  Skill             Status  Meta  Body  Lines
-  -  ----------------  ------  ----  ----  -----
-  1  changelog-writer  WARN    41    137   12
-  2  release-notes     WARN    42    131   11
-  3  weekly-report     PASS    41    145   12
+  #  Skill             Status  Meta  Body  Refs  Lines
+  -  ----------------  ------  ----  ----  ----  -----
+  1  changelog-writer  WARN    41    137   121   12
+  2  release-notes     WARN    42    131   164   11
+  3  weekly-report     PASS    41    145   176   12
 
 Findings
   changelog-writer  WARNING W052  description overlaps release-notes by 67% — competing triggers
   release-notes     WARNING W052  description overlaps changelog-writer by 67% — competing triggers
 
-1 pass · 2 warn · 0 error · body (on activation) ≈ 413 tokens across 3 skills
+1 pass · 2 warn · 0 error · body (on activation) ≈ 413 tokens across 3 skills · references (on demand) ≈ 461 tokens
 ```
 
 CI 用の機械可読レポート:
@@ -110,12 +110,18 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 | `W052` | 2 つのスキルの説明が `--overlap` (既定 0.45、単語集合の Jaccard) 以上重なる |
 | `W053` | 別フォルダに同名のスキルがある |
 | `W054` | 未知のフロントマターフィールド |
+| `W055` | 2 つのスキルの本文が単語集合の 60% 以上重なる（各本文に 25 語以上の異なる単語がある場合） — 重複した手順は共通の参照ファイルへ |
+| `W056` | `scripts/`・`references/`・`assets/` 下にあるが本文から一度も言及されないファイル（`scripts/*.py` のようなワイルドカードや `scripts/` のフォルダ言及は参照とみなす） |
 | `W060` | 起動メタデータの合計が `--budget` を超える |
 
 説明の重なりが問題になるのは、モデルが説明だけを見てスキルを選ぶからです。単語の大半を共有する
 2 つの説明は同じプロンプトを取り合います。それぞれの「使うとき」の一文を鋭くするか、1 つに
 まとめます。このチェックは単語集合 (英単語と空白区切りの CJK 断片) を比べる目安であり、
 判定ではありません。
+
+`Refs` 列は、スキルが参照して必要時に読むファイル（レベル 3）の推定トークン数です。`scripts/`・`references/`・`assets/` 下の参照テキストファイルの合計で、バイナリファイルは除外します。同じ値は `--json` のスキルごとの `reference_tokens` と `summary.reference_tokens` に入ります。
+
+`W055` は説明と同じ単語集合スコアで `SKILL.md` の本文を比較し、どちらかの本文に異なる単語が 25 語未満なら判定しません。`W056` は `scripts/`・`references/`・`assets/` 下にあるのに本文から言及されないファイルを警告します。`scripts/*.py` のようなワイルドカードや `scripts/` のフォルダ言及は参照とみなします。
 
 ## オプション
 
@@ -127,6 +133,7 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 | `--overlap FLOAT` | `0.45` | 類似度のしきい値 0–1、`0` で重なりチェックを無効化 |
 | `--strict` | オフ | 警告も終了コード 1 にする |
 | `--json` | オフ | 表の代わりに JSON レポートを出力 |
+| `--ignore GLOB` | オフ | ディレクトリ名・パスが GLOB に一致するスキルを除外（繰り返し指定可） |
 | `--baseline FILE` | オフ | 保存したスナップショットと比較し、`Baseline` ブロックを追加 |
 | `--save-baseline FILE` | オフ | この走査のスナップショットを保存（`--baseline` と併用時は比較後に上書き） |
 | `--max-growth N` | オフ | `--baseline` と併用: 起動メタデータが N トークン超増えたら終了コード 1 (`0` は少しでも増えたら失敗) |
@@ -141,6 +148,7 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 - **起動メタデータ** = 見つけたすべてのスキルの `estimate_tokens(name + description)` の合計。仕様には
   スキルあたり約 100 トークンとありますが、このツールは仮定せず実際の説明を測ります。
 - **本文** = フロントマターの後の Markdown、空でない行数で数える。
+- **参照ファイル** = 存在する参照テキストファイルの `estimate_tokens` の合計。NUL バイトを含むバイナリファイルは除外します。
 - **トークン推定**: ラテン文字 4 文字 ≈ 1 トークン、CJK 1 文字 ≈ 1 トークン、その他の非 ASCII ≈ 0.5。
   ファイルを比べて外れ値を見つけるための目安で、実際のモデルのトークナイザーとは ±20% ほど
   ずれることがあります。
@@ -166,7 +174,7 @@ examples/skills/
   changelog-writer/SKILL.md        有効なスキル + scripts/collect_commits.py
   release-notes/SKILL.md           changelog-writer と意図的に重なるスキル + references/style-guide.md
   weekly-report/SKILL.md           有効なスキル + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          ユニット・E2E テスト 96 件
+tests/test_skillweight.py          ユニット・E2E テスト 108 件
 docs/                              韓国語 / 日本語 / 中国語 README
 ```
 
