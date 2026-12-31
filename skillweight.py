@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 # --- Specification limits (agentskills.io specification) ---------------------
 NAME_MAX = 64
@@ -1071,6 +1071,121 @@ def render_json(
 
 
 # ---------------------------------------------------------------------------
+# SARIF 2.1.0 (--sarif) — GitHub code scanning
+# ---------------------------------------------------------------------------
+
+SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
+SARIF_INFO_URI = "https://github.com/lsszz2100/skillweight"
+SARIF_HELP_URI = SARIF_INFO_URI + "#what-it-checks"
+SARIF_LEVELS = {"error": "error", "warning": "warning", "note": "note"}
+
+SARIF_RULE_TEXT = {
+    "E000": "SKILL.md cannot be read",
+    "E001": "SKILL.md must start with YAML frontmatter delimited by '---'",
+    "E002": "Frontmatter is not closed with '---'",
+    "E003": "Frontmatter syntax error",
+    "E010": "Required field 'name' is missing",
+    "E011": "Name is longer than 64 characters",
+    "E012": "Name may only use lowercase letters, digits and hyphens",
+    "E013": "Name must not start or end with a hyphen",
+    "E014": "Name must not contain consecutive hyphens",
+    "E015": "Name does not match its directory name",
+    "E020": "Required field 'description' is missing",
+    "E021": "Description is longer than 1024 characters",
+    "E022": "compatibility must be a string of at most 500 characters",
+    "E023": "metadata must be a map of string keys to string values",
+    "E024": "allowed-tools must be a space-separated string",
+    "E025": "Field value must be a string",
+    "W030": "Description is shorter than 40 characters and too vague to trigger reliably",
+    "W031": "Description has no when-to-use cue",
+    "W040": "Body is over 500 lines",
+    "W041": "Body is over about 5,000 tokens",
+    "W042": "Body is empty",
+    "W050": "Referenced file not found",
+    "W051": "Reference is more than one level deep",
+    "W052": "Description overlaps another skill",
+    "W053": "Duplicate skill name across folders",
+    "W054": "Unknown frontmatter field",
+    "W055": "Body duplicates another skill",
+    "W056": "Unreferenced file under scripts/, references/ or assets/",
+    "W060": "Startup metadata total is over the token budget",
+}
+
+
+def _sarif_uri(path: Path) -> str:
+    """POSIX path relative to the working directory when the file is inside it."""
+    try:
+        return path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except (OSError, ValueError):
+        return path.as_posix()
+
+
+def render_sarif(report: Report) -> str:
+    """SARIF 2.1.0 log for GitHub code scanning: one result per finding."""
+    results: List[Dict[str, Any]] = []
+    rule_levels: Dict[str, str] = {}
+    for skill in report.skills:
+        uri = _sarif_uri(skill.path)
+        for finding in skill.findings:
+            level = SARIF_LEVELS.get(finding.severity, "warning")
+            rule_levels.setdefault(finding.code, level)
+            results.append(
+                {
+                    "ruleId": finding.code,
+                    "level": level,
+                    "message": {"text": finding.message},
+                    "locations": [
+                        {
+                            "physicalLocation": {
+                                "artifactLocation": {"uri": uri},
+                                "region": {"startLine": 1},
+                            }
+                        }
+                    ],
+                    "properties": {"skill": skill.label},
+                }
+            )
+    for finding in report.global_findings:
+        level = SARIF_LEVELS.get(finding.severity, "warning")
+        rule_levels.setdefault(finding.code, level)
+        # Scan-wide findings (the W060 budget warning) have no single file location.
+        results.append(
+            {
+                "ruleId": finding.code,
+                "level": level,
+                "message": {"text": finding.message},
+            }
+        )
+    rules = [
+        {
+            "id": code,
+            "shortDescription": {"text": SARIF_RULE_TEXT.get(code, code)},
+            "helpUri": SARIF_HELP_URI,
+            "defaultConfiguration": {"level": rule_levels[code]},
+        }
+        for code in sorted(rule_levels)
+    ]
+    sarif = {
+        "$schema": SARIF_SCHEMA,
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "skillweight",
+                        "version": report.version,
+                        "informationUri": SARIF_INFO_URI,
+                        "rules": rules,
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(sarif, ensure_ascii=False, indent=2)
+
+
+# ---------------------------------------------------------------------------
 # Baseline snapshots (--baseline / --save-baseline / --max-growth)
 # ---------------------------------------------------------------------------
 
@@ -1344,6 +1459,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  skillweight skills --save-baseline baseline.json\n"
             "  skillweight skills --baseline baseline.json --max-growth 25\n"
             "  skillweight ~/.claude/skills --ignore 'plugin-*'\n"
+            "  skillweight skills --sarif skillweight.sarif\n"
             "\n"
             "Exit codes: 0 clean (warnings allowed), 1 errors, --strict warnings or a "
             "--max-growth regression, 2 usage error."
@@ -1372,6 +1488,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--strict", action="store_true", help="treat warnings as errors for the exit code")
     parser.add_argument("--json", action="store_true", help="print a machine-readable JSON report")
+    parser.add_argument(
+        "--sarif",
+        metavar="FILE",
+        help="write a SARIF 2.1.0 report for GitHub code scanning ('-' prints it to stdout instead of the report)",
+    )
     parser.add_argument(
         "--ignore",
         action="append",
@@ -1421,6 +1542,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             parser.error("--max-growth requires --baseline FILE")
         if args.max_growth < 0:
             parser.error("--max-growth must be 0 or greater")
+    if args.sarif == "-" and args.json:
+        parser.error("--sarif - cannot be combined with --json (both print to stdout)")
 
     report, problems = build_report(
         args.paths,
@@ -1460,14 +1583,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("skillweight: cannot write baseline %s: %s" % (args.save_baseline, exc), file=sys.stderr)
             return EXIT_USAGE
 
+    sarif_text = render_sarif(report) if args.sarif else None
+    if sarif_text is not None and args.sarif != "-":
+        try:
+            with open(args.sarif, "w", encoding="utf-8") as handle:
+                handle.write(sarif_text)
+                handle.write("\n")
+        except OSError as exc:
+            print("skillweight: cannot write SARIF report %s: %s" % (args.sarif, exc), file=sys.stderr)
+            return EXIT_USAGE
+
     if args.json:
         print(render_json(report, baseline=comparison, baseline_saved=args.save_baseline))
+    elif args.sarif == "-":
+        print(sarif_text)
     else:
         text = render_text(report, color=_use_color(args.color))
         if comparison is not None:
             text += "\n\n" + render_baseline(comparison, args.baseline)
         if args.save_baseline:
             text += "\n\nBaseline saved · %s" % args.save_baseline
+        if args.sarif:
+            text += "\n\nSARIF report saved · %s" % args.sarif
         print(text)
 
     if report.errors:

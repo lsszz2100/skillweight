@@ -931,5 +931,107 @@ class BaselineTests(unittest.TestCase):
         self.assertIn("cannot write baseline", err)
 
 
+class SarifTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.sarif_path = self.base / "skillweight.sarif"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_sarif_stdout_document_shape(self):
+        make_skill(self.base, "alpha", "description: %s\n" % GOOD_DESC)
+        code, out, err = run_cli([str(self.base), "--sarif", "-"])
+        self.assertEqual(code, 1, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["version"], "2.1.0")
+        self.assertEqual(payload["$schema"], sw.SARIF_SCHEMA)
+        run = payload["runs"][0]
+        self.assertEqual(run["tool"]["driver"]["name"], "skillweight")
+        self.assertEqual(run["tool"]["driver"]["version"], sw.__version__)
+        result = run["results"][0]
+        self.assertEqual(result["ruleId"], "E010")
+        self.assertEqual(result["level"], "error")
+        self.assertIn("name", result["message"]["text"])
+        location = result["locations"][0]["physicalLocation"]
+        self.assertTrue(location["artifactLocation"]["uri"].endswith("alpha/SKILL.md"))
+        self.assertEqual(location["region"]["startLine"], 1)
+        self.assertEqual(result["properties"]["skill"], "alpha")
+        rule = run["tool"]["driver"]["rules"][0]
+        self.assertEqual(rule["id"], "E010")
+        self.assertEqual(rule["defaultConfiguration"]["level"], "error")
+        self.assertTrue(rule["shortDescription"]["text"])
+
+    def test_sarif_warning_level_and_rules_only_reported(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: Helps with notes. Use when asked.\n")
+        code, out, _ = run_cli([str(self.base), "--sarif", "-"])
+        self.assertEqual(code, 0)
+        run = json.loads(out)["runs"][0]
+        self.assertEqual([r["ruleId"] for r in run["results"]], ["W030"])
+        self.assertEqual(run["results"][0]["level"], "warning")
+        self.assertEqual([r["id"] for r in run["tool"]["driver"]["rules"]], ["W030"])
+        self.assertEqual(run["tool"]["driver"]["rules"][0]["defaultConfiguration"]["level"], "warning")
+
+    def test_sarif_clean_scan_has_no_results(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
+        code, out, _ = run_cli([str(self.base), "--sarif", "-"])
+        self.assertEqual(code, 0)
+        run = json.loads(out)["runs"][0]
+        self.assertEqual(run["results"], [])
+        self.assertEqual(run["tool"]["driver"]["rules"], [])
+
+    def test_sarif_file_written_and_text_report_kept(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
+        code, out, err = run_cli([str(self.base), "--sarif", str(self.sarif_path)])
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("PASS", out)
+        self.assertIn("SARIF report saved", out)
+        payload = json.loads(self.sarif_path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["version"], "2.1.0")
+        self.assertEqual(payload["runs"][0]["results"], [])
+
+    def test_sarif_global_budget_finding_has_no_location(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
+        code, out, _ = run_cli([str(self.base), "--budget", "1", "--sarif", "-"])
+        self.assertEqual(code, 0)
+        results = json.loads(out)["runs"][0]["results"]
+        self.assertEqual([r["ruleId"] for r in results], ["W060"])
+        self.assertNotIn("locations", results[0])
+
+    def test_sarif_stdout_with_json_rejected(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
+        with self.assertRaises(SystemExit) as ctx:
+            run_cli([str(self.base), "--json", "--sarif", "-"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_json_stdout_with_sarif_file(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
+        code, out, _ = run_cli([str(self.base), "--json", "--sarif", str(self.sarif_path)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["summary"]["skill_count"], 1)
+        self.assertTrue(self.sarif_path.exists())
+
+    def test_unwritable_sarif_file_exit_two(self):
+        make_skill(self.base, "alpha", "name: alpha\ndescription: %s\n" % GOOD_DESC)
+        code, _, err = run_cli([str(self.base), "--sarif", str(self.base)])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot write SARIF report", err)
+
+    def test_sarif_uri_relative_to_working_directory(self):
+        old = os.getcwd()
+        os.chdir(str(ROOT))
+        try:
+            code, out, _ = run_cli(["examples/skills", "--sarif", "-"])
+        finally:
+            os.chdir(old)
+        self.assertEqual(code, 0)
+        uris = [
+            r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+            for r in json.loads(out)["runs"][0]["results"]
+        ]
+        self.assertIn("examples/skills/changelog-writer/SKILL.md", uris)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

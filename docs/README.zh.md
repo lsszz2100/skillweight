@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 108](https://img.shields.io/badge/tests-108%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 117](https://img.shields.io/badge/tests-117%20passing-15803D)](tests/test_skillweight.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -58,6 +58,7 @@ skillweight skills --strict        # 警告也视为失败
 skillweight skills --budget 2000   # 自定义启动元数据预算
 skillweight skills --save-baseline skillweight-baseline.json   # 记录当前状态
 skillweight skills --baseline skillweight-baseline.json --max-growth 50   # 增长超过 50 个 token 即失败
+skillweight skills --sarif skillweight.sarif   # 用于 GitHub 代码扫描的 SARIF 2.1.0
 ```
 
 ## 在 CI 中追踪上下文增长
@@ -74,6 +75,20 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 `--baseline` 与 `--save-baseline` 可以指向同一个文件：先用旧快照比较，再用新快照覆盖——常见的 "接受新基线" 流程。
 
 基线是带有 `"tool": "skillweight"` 和 `"baseline_format": 1` 的普通 JSON。文件不存在、读不出或不是 skillweight 基线时，不做部分比较并以退出码 `2` 结束。
+
+## GitHub 代码扫描 (SARIF)
+
+`--sarif FILE` 写出 [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) 日志：每条发现对应一条结果，是 GitHub 代码扫描读取的格式。每条结果带有发现的 `ruleId`（`E010`、`W052` …）、级别（`error` 或 `warning`）、消息，以及所属 `SKILL.md` 的路径。规则列表只包含本次扫描出现的代码，每条附简短说明和上方检查表链接。
+
+```yaml
+- run: python skillweight.py skills --sarif skillweight.sarif
+  continue-on-error: true
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: skillweight.sarif
+```
+
+扫描的文件位于工作目录之下时，路径按工作目录相对路径写出，与 CI 中的仓库根目录一致。`--sarif -` 把日志打印到标准输出，代替文本报告（不能与 `--json` 同用）；`--json` 与 `--sarif FILE` 可以同用。不属于单个文件的扫描级发现（`W060` 预算警告）不带位置报告。退出码不变：SARIF 只是输出格式，要让步骤本身失败，请配合 `--strict` 或 `--max-growth`。
 
 ## 检查内容
 
@@ -130,6 +145,7 @@ CJK 片段），只是提示，不是结论。
 | `--overlap FLOAT` | `0.45` | 相似度阈值 0–1，`0` 表示关闭重叠检查 |
 | `--strict` | 关闭 | 警告也会使退出码为 1 |
 | `--json` | 关闭 | 输出 JSON 报告而不是表格 |
+| `--sarif FILE` | 关闭 | 写出 GitHub 代码扫描用的 SARIF 2.1.0 日志；`-` 时打印到标准输出代替报告 |
 | `--ignore GLOB` | 关闭 | 跳过目录名或路径匹配 GLOB 的 skill（可重复指定） |
 | `--baseline FILE` | 关闭 | 与保存的快照比较，并追加 `Baseline` 区块 |
 | `--save-baseline FILE` | 关闭 | 保存本次扫描的快照（与 `--baseline` 同用时先比较再覆盖） |
@@ -138,7 +154,7 @@ CJK 片段），只是提示，不是结论。
 | `--version` | | 输出版本 |
 
 **退出码：** `0` 没有错误（除非 `--strict`，警告可通过），`1` 至少有一个错误、未找到 `SKILL.md` 或触发 `--max-growth` 回归，
-`2` 路径、选项或基线文件无法使用。
+`2` 路径、选项、报告或基线文件无法使用。
 
 ## 数字如何估算
 
@@ -168,7 +184,7 @@ examples/skills/
   changelog-writer/SKILL.md        有效的 skill + scripts/collect_commits.py
   release-notes/SKILL.md           故意与 changelog-writer 重叠的 skill + references/style-guide.md
   weekly-report/SKILL.md           有效的 skill + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          108 个单元与端到端测试
+tests/test_skillweight.py          117 个单元与端到端测试
 docs/                              韩语 / 日语 / 中文 README
 ```
 

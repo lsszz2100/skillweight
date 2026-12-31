@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 108](https://img.shields.io/badge/tests-108%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 117](https://img.shields.io/badge/tests-117%20passing-15803D)](tests/test_skillweight.py)
 [![CI](https://github.com/lsszz2100/skillweight/actions/workflows/ci.yml/badge.svg)](https://github.com/lsszz2100/skillweight/actions/workflows/ci.yml)
 
 [English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
@@ -62,6 +62,7 @@ skillweight skills --strict        # warnings also fail the run
 skillweight skills --budget 2000   # own startup metadata budget
 skillweight skills --save-baseline skillweight-baseline.json   # record the current state
 skillweight skills --baseline skillweight-baseline.json --max-growth 50   # fail on growth over 50 tokens
+skillweight skills --sarif skillweight.sarif   # SARIF 2.1.0 for GitHub code scanning
 ```
 
 ## Tracking context growth in CI
@@ -89,6 +90,29 @@ baseline" move.
 A baseline is plain JSON carrying `"tool": "skillweight"` and `"baseline_format": 1`. A
 file that is missing, unreadable, or not a skillweight baseline exits `2` with a message
 and no partial comparison.
+
+## GitHub code scanning (SARIF)
+
+`--sarif FILE` writes a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
+log with one result per finding — the format GitHub code scanning reads. Each result carries the
+finding's `ruleId` (`E010`, `W052`, …), its level (`error` or `warning`), the message, and the
+path of the `SKILL.md` it belongs to. The rules block lists only the codes the scan found,
+each with a short description and the link back to the table above.
+
+```yaml
+- run: python skillweight.py skills --sarif skillweight.sarif
+  continue-on-error: true
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: skillweight.sarif
+```
+
+Paths are written relative to the working directory when the scanned file sits under it, so
+they line up with the repository root in CI. `--sarif -` prints the log to stdout instead of
+the text report (not together with `--json`); `--json` and `--sarif FILE` can be used
+together. Scan-wide findings with no single file (the `W060` budget warning) are reported
+without a location. The exit code does not change: SARIF is an output format, so add
+`--strict` or `--max-growth` when the step itself should fail.
 
 ## What it checks
 
@@ -152,6 +176,7 @@ where either body has fewer than 25 distinct words. `W056` lists files shipped u
 | `--overlap FLOAT` | `0.45` | Similarity threshold 0–1; `0` disables the overlap check |
 | `--strict` | off | Warnings also make the exit code 1 |
 | `--json` | off | Print a JSON report instead of the table |
+| `--sarif FILE` | off | Write a SARIF 2.1.0 log for GitHub code scanning; `-` prints it to stdout instead of the report |
 | `--ignore GLOB` | off | Skip skills whose directory name or path matches GLOB; repeat the flag for more patterns |
 | `--baseline FILE` | off | Compare this scan with a saved snapshot; adds a `Baseline` block |
 | `--save-baseline FILE` | off | Write a snapshot of this scan (after comparing, if `--baseline` is also given) |
@@ -160,7 +185,7 @@ where either body has fewer than 25 distinct words. `W056` lists files shipped u
 | `--version` | | Print the version |
 
 **Exit codes:** `0` no errors (warnings allowed unless `--strict`), `1` at least one error or
-no `SKILL.md` found or a `--max-growth` regression, `2` a path, option or baseline file
+no `SKILL.md` found or a `--max-growth` regression, `2` a path, option, report or baseline file
 could not be used.
 
 ## How the numbers are estimated
@@ -197,7 +222,7 @@ examples/skills/
   changelog-writer/SKILL.md        valid skill + scripts/collect_commits.py
   release-notes/SKILL.md           overlaps with changelog-writer on purpose + references/style-guide.md
   weekly-report/SKILL.md           valid skill + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          108 unit and end-to-end tests
+tests/test_skillweight.py          117 unit and end-to-end tests
 docs/                              README in ko / ja / zh
 ```
 
@@ -209,7 +234,7 @@ python3 skillweight.py examples/skills
 python3 skillweight.py examples/skills --strict; echo "exit=$?"   # 1: the examples show an overlap warning
 ```
 
-Built with no runtime dependencies so it installs anywhere Python does. CI runs the 108 tests on
+Built with no runtime dependencies so it installs anywhere Python does. CI runs the 117 tests on
 Python 3.9–3.13 and the example report on every push.
 
 [License](LICENSE) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)

@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 108](https://img.shields.io/badge/tests-108%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 117](https://img.shields.io/badge/tests-117%20passing-15803D)](tests/test_skillweight.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -60,6 +60,7 @@ skillweight skills --strict        # 警告も失敗として扱う
 skillweight skills --budget 2000   # 起動メタデータの予算を指定
 skillweight skills --save-baseline skillweight-baseline.json   # 現在の状態を記録
 skillweight skills --baseline skillweight-baseline.json --max-growth 50   # 50 トークン超の増加で失敗
+skillweight skills --sarif skillweight.sarif   # GitHub コードスキャン用の SARIF 2.1.0
 ```
 
 ## CI でコンテキスト増加を追跡する
@@ -76,6 +77,20 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 `--baseline` と `--save-baseline` に同じファイルを渡すこともできます。古いスナップショットと比較してから新しいスナップショットで上書きする、"新しい基準を受け入れる" 操作です。
 
 ベースラインは `"tool": "skillweight"` と `"baseline_format": 1` を持つ普通の JSON です。ファイルがない・読めない・skillweight のベースラインでない場合は、部分的な比較をせず終了コード `2` で終わります。
+
+## GitHub コードスキャン (SARIF)
+
+`--sarif FILE` は [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) ログを書き出します。指摘 1 件が結果 1 件で、GitHub のコードスキャンが読む形式です。各結果には指摘の `ruleId`（`E010`、`W052` …）、レベル（`error`・`warning`）、メッセージ、対象の `SKILL.md` のパスが入ります。ルール一覧にはこの走査で見つかったコードだけが、短い説明と上の検証内容の表へのリンク付きで載ります。
+
+```yaml
+- run: python skillweight.py skills --sarif skillweight.sarif
+  continue-on-error: true
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: skillweight.sarif
+```
+
+走査したファイルが作業ディレクトリの下にあればそこからの相対パスで書くので、CI のリポジトリルートと一致します。`--sarif -` はテキストレポートの代わりにログを標準出力へ出します（`--json` とは併用不可）。`--json` と `--sarif FILE` は併用できます。ファイル 1 つに対応しない走査全体の指摘（`W060` 予算警告）は場所なしで報告します。終了コードは変わりません。SARIF は出力形式なので、ステップ自体を失敗させたいときは `--strict` や `--max-growth` を併用してください。
 
 ## 検証内容
 
@@ -133,6 +148,7 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 | `--overlap FLOAT` | `0.45` | 類似度のしきい値 0–1、`0` で重なりチェックを無効化 |
 | `--strict` | オフ | 警告も終了コード 1 にする |
 | `--json` | オフ | 表の代わりに JSON レポートを出力 |
+| `--sarif FILE` | オフ | GitHub コードスキャン用の SARIF 2.1.0 ログを書き出す。`-` ならレポートの代わりに標準出力へ |
 | `--ignore GLOB` | オフ | ディレクトリ名・パスが GLOB に一致するスキルを除外（繰り返し指定可） |
 | `--baseline FILE` | オフ | 保存したスナップショットと比較し、`Baseline` ブロックを追加 |
 | `--save-baseline FILE` | オフ | この走査のスナップショットを保存（`--baseline` と併用時は比較後に上書き） |
@@ -141,7 +157,7 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 | `--version` | | バージョンを表示 |
 
 **終了コード:** `0` エラーなし (`--strict` でなければ警告は許容)、`1` エラーが 1 つ以上か `SKILL.md` が
-見つからないか `--max-growth` の回帰がある、`2` パス・オプション・ベースラインファイルを使えない。
+見つからないか `--max-growth` の回帰がある、`2` パス・オプション・レポート・ベースラインファイルを使えない。
 
 ## 数値の見積もり方
 
@@ -174,7 +190,7 @@ examples/skills/
   changelog-writer/SKILL.md        有効なスキル + scripts/collect_commits.py
   release-notes/SKILL.md           changelog-writer と意図的に重なるスキル + references/style-guide.md
   weekly-report/SKILL.md           有効なスキル + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          ユニット・E2E テスト 108 件
+tests/test_skillweight.py          ユニット・E2E テスト 117 件
 docs/                              韓国語 / 日本語 / 中国語 README
 ```
 

@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
-[![Tests: 108](https://img.shields.io/badge/tests-108%20passing-15803D)](tests/test_skillweight.py)
+[![Tests: 117](https://img.shields.io/badge/tests-117%20passing-15803D)](tests/test_skillweight.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -60,6 +60,7 @@ skillweight skills --strict        # 경고도 실패로 처리
 skillweight skills --budget 2000   # 시작 메타데이터 예산 직접 지정
 skillweight skills --save-baseline skillweight-baseline.json   # 현재 상태 기록
 skillweight skills --baseline skillweight-baseline.json --max-growth 50   # 50토큰 넘게 늘면 실패
+skillweight skills --sarif skillweight.sarif   # GitHub 코드 스캐닝용 SARIF 2.1.0
 ```
 
 ## CI에서 컨텍스트 증가 추적하기
@@ -83,6 +84,20 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 
 기준선 파일은 `"tool": "skillweight"`, `"baseline_format": 1`이 든 평범한 JSON입니다. 파일이 없거나
 읽을 수 없거나 skillweight 기준선이 아니면 부분 비교 없이 종료 코드 `2`로 끝납니다.
+
+## GitHub 코드 스캐닝 (SARIF)
+
+`--sarif FILE`은 [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) 로그를 씁니다. 발견 사항 하나가 결과 하나이고, GitHub 코드 스캐닝이 읽는 형식입니다. 각 결과에는 발견 사항의 `ruleId`(`E010`, `W052` …), 등급(`error`·`warning`), 메시지, 해당 `SKILL.md` 경로가 들어갑니다. 규칙 목록에는 이번 스캔에서 나온 코드만 짧은 설명과 위 검사 항목 표로 가는 링크와 함께 실립니다.
+
+```yaml
+- run: python skillweight.py skills --sarif skillweight.sarif
+  continue-on-error: true
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: skillweight.sarif
+```
+
+스캔한 파일이 작업 디렉터리 아래 있으면 그 기준 상대 경로로 적으므로 CI의 저장소 루트와 맞습니다. `--sarif -`은 텍스트 보고서 대신 로그를 표준 출력으로 냅니다(`--json`과 함께 쓸 수 없음). `--json`과 `--sarif FILE`은 함께 쓸 수 있습니다. 파일 하나로 묶이지 않는 스캔 전체 발견 사항(`W060` 예산 경고)은 위치 없이 보고합니다. 종료 코드는 바뀌지 않습니다 — SARIF는 출력 형식이므로, 단계 자체를 실패시키려면 `--strict`나 `--max-growth`를 함께 쓰세요.
 
 ## 검사 항목
 
@@ -140,6 +155,7 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 | `--overlap FLOAT` | `0.45` | 유사도 임계값 0–1, `0`이면 겹침 검사 끔 |
 | `--strict` | 끔 | 경고도 종료 코드 1로 처리 |
 | `--json` | 끔 | 표 대신 JSON 보고서 출력 |
+| `--sarif FILE` | 끔 | GitHub 코드 스캐닝용 SARIF 2.1.0 로그 쓰기, `-`이면 보고서 대신 표준 출력 |
 | `--ignore GLOB` | 끔 | 디렉터리 이름·경로가 GLOB와 맞는 스킬 건너뛰기, 여러 번 지정 가능 |
 | `--baseline FILE` | 끔 | 저장한 스냅샷과 비교하고 `Baseline` 블록을 추가 |
 | `--save-baseline FILE` | 끔 | 이 스캔의 스냅샷 저장 (`--baseline`과 함께 쓰면 비교 뒤 덮어씀) |
@@ -148,7 +164,7 @@ skillweight ~/.claude/skills --baseline skillweight-baseline.json --max-growth 2
 | `--version` | | 버전 출력 |
 
 **종료 코드:** `0` 오류 없음(`--strict`가 아니면 경고 허용), `1` 오류가 하나 이상이거나 `SKILL.md`를
-찾지 못했거나 `--max-growth` 회귀가 있는 경우, `2` 경로·옵션·기준선 파일을 사용할 수 없음.
+찾지 못했거나 `--max-growth` 회귀가 있는 경우, `2` 경로·옵션·보고서·기준선 파일을 사용할 수 없음.
 
 ## 수치 추정 방식
 
@@ -180,7 +196,7 @@ examples/skills/
   changelog-writer/SKILL.md        유효한 스킬 + scripts/collect_commits.py
   release-notes/SKILL.md           일부러 changelog-writer와 겹치는 스킬 + references/style-guide.md
   weekly-report/SKILL.md           유효한 스킬 + scripts/summarize.py + references/metrics.md
-tests/test_skillweight.py          단위·종단 테스트 108개
+tests/test_skillweight.py          단위·종단 테스트 117개
 docs/                              한국어 / 일본어 / 중국어 README
 ```
 

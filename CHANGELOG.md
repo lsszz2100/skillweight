@@ -1,5 +1,17 @@
 # Release history
 
+## 2026-12-31 — v0.4.0
+
+- `--sarif FILE`: write a SARIF 2.1.0 log for GitHub code scanning — one result per finding with
+  its rule id (`E010`, `W052`, …), level (`error` / `warning`), message and the `SKILL.md` path
+  (relative to the working directory when the file sits under it). The rules block lists only the
+  codes a scan reported, each with a short description and a link to the check table.
+- `--sarif -` prints the log to stdout instead of the text report and cannot be combined with
+  `--json` (exit 2). `--json` and `--sarif FILE` work together. Scan-wide findings with no single
+  file (`W060` budget) are reported without a location. An unwritable `--sarif` path exits 2
+  without printing a report.
+- 9 new tests (117 total).
+
 ## 2026-12-29 — v0.3.0
 
 - Reference weight (level 3): the table now has a `Refs` column and the summary line a
