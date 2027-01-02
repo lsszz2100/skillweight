@@ -8,6 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
 [![Tests: 117](https://img.shields.io/badge/tests-117%20passing-15803D)](tests/test_skillweight.py)
+[![GitHub stars](https://img.shields.io/github/stars/lsszz2100/skillweight?style=social)](https://github.com/lsszz2100/skillweight/stargazers)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -197,5 +198,7 @@ python3 skillweight.py examples/skills --strict; echo "exit=$?"   # 1：示例�
 ```
 
 没有运行时依赖，只要有 Python 就能运行。
+
+⭐ 如果 skillweight 帮你减少了技能占用的上下文，欢迎给仓库点个 [Star](https://github.com/lsszz2100/skillweight/stargazers)，也欢迎 Issue 和建议。
 
 [许可证](LICENSE) · [更新日志](CHANGELOG.md) · [安全](SECURITY.md)

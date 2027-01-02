@@ -8,6 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
 [![Tests: 117](https://img.shields.io/badge/tests-117%20passing-15803D)](tests/test_skillweight.py)
+[![GitHub stars](https://img.shields.io/github/stars/lsszz2100/skillweight?style=social)](https://github.com/lsszz2100/skillweight/stargazers)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -209,5 +210,7 @@ python3 skillweight.py examples/skills --strict; echo "exit=$?"   # 1: 예제의
 ```
 
 런타임 의존성이 없어 Python이 설치된 곳이면 어디든 동작합니다.
+
+⭐ skillweight가 스킬 컨텍스트를 줄이는 데 도움이 되었다면 저장소에 [Star](https://github.com/lsszz2100/skillweight/stargazers)를 눌러 주세요. 이슈와 아이디어는 언제나 환영합니다.
 
 [라이선스](LICENSE) · [변경 이력](CHANGELOG.md) · [보안](SECURITY.md)

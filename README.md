@@ -9,6 +9,7 @@
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
 [![Tests: 117](https://img.shields.io/badge/tests-117%20passing-15803D)](tests/test_skillweight.py)
 [![CI](https://github.com/lsszz2100/skillweight/actions/workflows/ci.yml/badge.svg)](https://github.com/lsszz2100/skillweight/actions/workflows/ci.yml)
+[![GitHub stars](https://img.shields.io/github/stars/lsszz2100/skillweight?style=social)](https://github.com/lsszz2100/skillweight/stargazers)
 
 [English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
 
@@ -236,5 +237,7 @@ python3 skillweight.py examples/skills --strict; echo "exit=$?"   # 1: the examp
 
 Built with no runtime dependencies so it installs anywhere Python does. CI runs the 117 tests on
 Python 3.9–3.13 and the example report on every push.
+
+⭐ If skillweight helped you trim your skill context, [star the repository](https://github.com/lsszz2100/skillweight/stargazers) — issues and ideas are welcome.
 
 [License](LICENSE) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)

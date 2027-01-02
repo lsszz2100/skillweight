@@ -8,6 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skillweight.py)
 [![Tests: 117](https://img.shields.io/badge/tests-117%20passing-15803D)](tests/test_skillweight.py)
+[![GitHub stars](https://img.shields.io/github/stars/lsszz2100/skillweight?style=social)](https://github.com/lsszz2100/skillweight/stargazers)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -203,5 +204,7 @@ python3 skillweight.py examples/skills --strict; echo "exit=$?"   # 1: 例の重
 ```
 
 ランタイム依存がないので、Python があるところならどこでも動きます。
+
+⭐ skillweight がスキルのコンテキスト消費を減らす助けになったら、リポジトリに [Star](https://github.com/lsszz2100/skillweight/stargazers) をお願いします。Issue やアイデアも歓迎です。
 
 [ライセンス](LICENSE) · [変更履歴](CHANGELOG.md) · [セキュリティ](SECURITY.md)
